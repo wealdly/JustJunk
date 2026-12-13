@@ -4,7 +4,7 @@
 # heading, bumps the .toc version, and resets UNRELEASED.md. Does NOT commit/tag -
 # it prints the git commands so you can review the diff first.
 #
-# Run: .\release.ps1 -Version 1.0.1
+# Run: .\release.ps1 -Version 1.2.1
 
 param(
     [Parameter(Mandatory = $true)]
@@ -53,11 +53,16 @@ if (-not $inserted) {
 Set-Content "CHANGELOG.md" $out
 
 # 4. Reset UNRELEASED.md to the empty skeleton.
-Set-Content "UNRELEASED.md" "## [Unreleased]`n"
+Set-Content "UNRELEASED.md" "## [Unreleased]"
 
 Write-Host "Promoted UNRELEASED -> CHANGELOG [$Version] and bumped JustJunk.toc." -ForegroundColor Green
 Write-Host "Review the diff, then cut the release:" -ForegroundColor Cyan
 Write-Host "  git add -A"
 Write-Host "  git commit -m 'release: $Version'"
-Write-Host "  git tag -a v$Version -m 'v$Version'   # annotated, so --follow-tags pushes it"
-Write-Host "  git push --follow-tags    # triggers .github/workflows/release.yml"
+Write-Host "  git tag v$Version"
+Write-Host "  git push"
+# Push the tag BY NAME. Not `git push --follow-tags`: that pushes annotated tags only,
+# and these release tags are lightweight (`git tag` without -a), so it silently skips
+# them - the branch push reports success while the tag never leaves the machine and the
+# CurseForge workflow never fires. Cost a release once; don't reintroduce it.
+Write-Host "  git push origin v$Version    # triggers .github/workflows/release.yml"

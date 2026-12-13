@@ -36,6 +36,29 @@ local function CreateQualityValues()
 	return values
 end
 
+-- Money sliders: Forever shows silver in 5c steps, since a few copper of profit
+-- matters on its gold scale; Retail shows whole gold. Values are stored in copper.
+local MONEY_UNIT = JustJunk.IS_FOREVER and 100 or 10000
+local MONEY_UNIT_NAME = JustJunk.IS_FOREVER and "Silver" or "Gold"
+local MONEY_STEP = JustJunk.IS_FOREVER and 0.05 or 1
+
+-- A money slider over a merchant setting stored in copper. max and softMax are
+-- given in gold; "Gold" in the name becomes the unit shown.
+local function GoldRange(key, name, desc, order, max, softMax)
+	local scale = 10000 / MONEY_UNIT
+	return {
+		type = "range", name = (name:gsub("Gold", MONEY_UNIT_NAME)), desc = desc, order = order,
+		min = 0, max = max * scale, softMax = softMax and softMax * scale, step = MONEY_STEP,
+		get = function()
+			local stepCopper = MONEY_UNIT * MONEY_STEP
+			return math.floor((Get("merchant", key) or 0) / stepCopper + 0.5) * stepCopper / MONEY_UNIT
+		end,
+		set = function(info, value)
+			JustJunk.ConfigModule.Set("merchant", key, math.floor(value * MONEY_UNIT + 0.5))
+		end,
+	}
+end
+
 -- The three per-category sell knobs (enable / quality cap / keep-above).
 -- Shared by the generated category groups and the bespoke Gear group.
 local function CategoryArgs(config)
@@ -57,19 +80,9 @@ local function CategoryArgs(config)
 			get = function() return Get("merchant", config.qualityKey) end,
 			set = Set("merchant", config.qualityKey),
 		},
-		[config.thresholdKey] = {
-			type = "range",
-			name = config.perStack and "Keep if Stack Value Above (Gold)" or "Keep if AH Value Above (Gold)",
-			desc = config.thresholdDesc,
-			order = 3,
-			min = 0, max = 10000, step = 1,
-			get = function()
-				return math.floor((Get("merchant", config.thresholdKey) or 0) / 10000)
-			end,
-			set = function(info, value)
-				JustJunk.ConfigModule.Set("merchant", config.thresholdKey, value * 10000)
-			end,
-		},
+		[config.thresholdKey] = GoldRange(config.thresholdKey,
+			config.perStack and "Keep if Stack AH Profit Above (Gold)" or "Keep if AH Profit Above (Gold)",
+			config.thresholdDesc, 3, 10000, JustJunk.IS_FOREVER and 0.5 or nil),
 	}
 end
 
@@ -129,6 +142,15 @@ local function CreateGearOptions(config)
 			.. "Confirmed non-upgrades still pass auction, alt, trade-window and manual-keep protections.",
 		order = 4,
 		hidden = not JustJunk.IS_FOREVER,
+	}
+	args.keepGreensForDisenchanting = {
+		type = "toggle",
+		name = "Keep Greens for Disenchanting",
+		desc = "If you are an enchanter, keep disenchantable green, blue and epic armor and weapons (soulbound included) instead of selling them. The tooltip shows when disenchanting one can still raise your Enchanting skill; otherwise it is kept for its materials. Shirts, tabards and enchanter-made wands don't disenchant and are judged normally. On by default.",
+		width = "full",
+		order = 8,
+		get = function() return Get("merchant", "keepGreensForDisenchanting") ~= false end,
+		set = Set("merchant", "keepGreensForDisenchanting"),
 	}
 	args.protectEquipmentSets = {
 		type = "toggle",
@@ -370,7 +392,7 @@ function JustJunk.ConfigUI.CreateGeneralOptions()
 					},
 					showDecisionTooltips = {
 						type = "toggle", name = "Item Decision Tooltips", order = 6,
-						desc = "Show the keep/sell decision for a bag item, its reason, vendor value and any available auction value.",
+						desc = "Show whether JustJunk sells a bag item, and why. No line means it keeps the item.",
 						get = function() return Get("merchant", "showDecisionTooltips") ~= false end,
 						set = Set("merchant", "showDecisionTooltips"),
 					},
@@ -399,6 +421,111 @@ end
 ----------------------------------------------------------------------
 -- Tab: Selling Rules (what gets sold, and what is protected)
 ----------------------------------------------------------------------
+
+-- What it costs to get an item sold on the AH; the keep-above values are
+-- compared with the AH profit left after these costs.
+local function CreateLogisticsOptions()
+	local function NumberRange(key, name, desc, order, min, max, step)
+		return {
+			type = "range", name = name, desc = desc, order = order,
+			min = min, max = max, step = step,
+			get = function() return Get("merchant", key) end,
+			set = Set("merchant", key),
+		}
+	end
+
+	return {
+		type = "group",
+		name = "Auction Logistics",
+		inline = true,
+		order = 10,
+		args = {
+			intro = {
+				type = "description",
+				order = 0,
+				name = string.format("Keep-above values are compared with the AH profit per sale: the price after the %d%% AH cut, minus the vendor price you give up, minus the play time (and postage) it takes to get the item sold. Listings that don't sell cost another posting.", JustJunk.MarketEngine.AH_CUT * 100),
+			},
+			ahLogistics = {
+				type = "select",
+				name = "Getting Items to the AH",
+				desc = "Travel: you go to the auction house yourself. Mail: you mail items to an alt who posts them (adds postage). Already There: you are at the auction house anyway, so only posting time counts.",
+				order = 1,
+				values = {
+					travel = "Travel to the AH",
+					mail = "Mail to an AH Alt",
+					atAH = "Already There",
+				},
+				get = function() return Get("merchant", "ahLogistics") end,
+				set = Set("merchant", "ahLogistics"),
+			},
+			goldPerHour = GoldRange("goldPerHour", "Your Time (Gold per Hour)",
+				"What an hour of your play time is worth. Higher values vendor more of the cheaper AH items.",
+				2, 1000000, JustJunk.IS_FOREVER and 5 or 50000),
+			ahTripMinutes = NumberRange("ahTripMinutes", "Trip Time (Minutes)",
+				"Time for one trip to the auction house, or to switch to your AH alt and back. Shared by every item posted on that trip.",
+				3, 0, 30, 0.5),
+			ahPostSeconds = NumberRange("ahPostSeconds", "Posting Time (Seconds)",
+				"Time to post one listing.", 4, 0, 120, 1),
+			ahSellThroughPercent = NumberRange("ahSellThroughPercent", "Sell-through (%)",
+				"Share of listings that sell. Unsold listings come back and need posting again.", 5, 20, 100, 5),
+			ahItemsPerTrip = NumberRange("ahItemsPerTrip", "Items per Trip",
+				"How many listings a typical AH trip carries. Replaced by a learned value once you post on the auction house.",
+				6, 1, 100, 1),
+			costSummary = {
+				type = "description",
+				order = 7,
+				width = "full",
+				name = function()
+					local learned = Get("merchant", "ahLearnedItemsPerTrip")
+					return string.format("Cost to sell one item on the AH: %s. Items per trip: %s.",
+						JustJunk.Utils.FormatMoney(math.floor(JustJunk.MarketEngine.GetSaleCost())),
+						learned and string.format("%.1f (learned)", learned) or "not learned yet")
+				end,
+			},
+			resetLearned = {
+				type = "execute",
+				name = "Forget Learned Trip Size",
+				order = 8,
+				disabled = function() return Get("merchant", "ahLearnedItemsPerTrip") == nil end,
+				func = function() JustJunk.ConfigModule.Set("merchant", "ahLearnedItemsPerTrip", nil) end,
+			},
+		},
+	}
+end
+
+-- Trade Goods extras: keep your professions' materials, chosen per character.
+local function AddMaterialOptions(args)
+	args.keepCraftingMaterials = {
+		type = "toggle",
+		name = "Keep Materials for My Professions",
+		desc = "Keep crafting materials your professions use. Open each profession window once so JustJunk learns the reagents of every recipe it lists, learned or not, since a recipe you can still learn will level the profession too. It also keeps the material types each profession crafts with (cloth for Tailoring and, on WoW Forever, First Aid, raw meat and fish for Cooking, herbs for Alchemy, and so on), which covers professions whose window you have not opened yet. Cooking materials (raw meat and fish) are kept even before you learn it, since every character can, and so is cloth for First Aid on WoW Forever. On by default.",
+		width = "full",
+		order = 4,
+		get = function() return Get("merchant", "keepCraftingMaterials") ~= false end,
+		set = Set("merchant", "keepCraftingMaterials"),
+	}
+	args.levelingMaterialsOnly = {
+		type = "toggle",
+		name = "Leveling Mode: Only Materials That Give Skill",
+		desc = "Keep only materials a recipe can still give you skill points for, learned or not, judged against your current skill. Recipes that have turned grey stop counting as you level. Needs each profession window opened once; until then, and for Cooking (and First Aid on WoW Forever) before you learn them, the material types are kept as usual. Off by default.",
+		width = "full",
+		order = 4.5,
+		disabled = function() return Get("merchant", "keepCraftingMaterials") == false end,
+		get = function() return Get("merchant", "levelingMaterialsOnly") == true end,
+		set = Set("merchant", "levelingMaterialsOnly"),
+	}
+	args.materialProfessions = {
+		type = "multiselect",
+		name = "Keep Materials For (This Character)",
+		desc = "Untick a profession this character won't level, so its materials are judged on price like anything else. Set per character.",
+		width = "full",
+		order = 5,
+		disabled = function() return Get("merchant", "keepCraftingMaterials") == false end,
+		values = function() return JustJunk.ItemEngine.GetMaterialProfessions() end,
+		get = function(info, skillLine) return JustJunk.ItemEngine.IsMaterialProfessionKept(skillLine) end,
+		set = function(info, skillLine, keep) JustJunk.ItemEngine.SetMaterialProfessionKept(skillLine, keep) end,
+	}
+end
 
 function JustJunk.ConfigUI.CreateSellingOptions()
 	local gearConfig
@@ -441,7 +568,7 @@ function JustJunk.ConfigUI.CreateSellingOptions()
 				replaceJunkWhenFull = {
 					type = "toggle",
 					name = "Make Room for Valuable Loot",
-					desc = "When looting stalls with full bags, offer to destroy the cheapest junk stack in a general-purpose bag for more valuable remaining loot, then retry that loot once the slot is free. Works with native auto-loot and accepts an optional handoff from JustLoot after its retry loop stops. Uses the higher of vendor value and the configured market price (including Auctionator), multiplied by the actual quantity. Grey and bound items use vendor value only; grey AH listings are ignored for carried items and incoming loot. Unpriced non-grey junk is kept. Zero-value grey trash is eligible. Requires a confirmation click to destroy one stack. Keep lists, protected bags, equipment sets, quests, refund and group-trade windows remain protected. Off by default.",
+					desc = "When looting stalls with full bags, offer to destroy the cheapest eligible junk stack in a general-purpose bag for more valuable remaining loot, then retry that loot once the slot is free. Quest loot takes priority and can replace the cheapest non-quest item even if it is not junk or is worth more. If no loot is available to inspect, offer to make room and retry manually. Uses the higher of vendor value and configured market price, multiplied by quantity. Grey and bound items use vendor value only; unpriced tradeable non-grey items are kept. Requires confirmation. Keep lists, protected bags, equipment sets, quests, refund and group-trade windows remain protected. Off by default.",
 					width = "full",
 					order = 3,
 					get = function() return Get("merchant", "replaceJunkWhenFull") == true end,
@@ -449,8 +576,8 @@ function JustJunk.ConfigUI.CreateSellingOptions()
 				},
 				cleanupJunk = {
 					type = "execute",
-					name = "Clean Up Worthless Non-stackables",
-					desc = "Scan inventory for non-stackable junk below the cleanup percentage of the average occupied bag-slot value. Uses the same market pricing and item protections as loot replacement, including zero-value grey trash. Shows each item and the remaining total before deletion; one confirmation click per item. The initial cutoff cannot increase during a pass. Never deletes automatically. Also available with /jj cleanup.",
+					name = "Clean Up Low-value Junk",
+					desc = "Review non-stackable junk below the cleanup percentage of the average occupied bag-slot value, plus zero-value grey trash. Optionally include grey stacks. Shows the entire stack and remaining total before deletion; one confirmation per stack. The initial cutoff cannot increase during a pass. Never deletes automatically. Also available with /jj cleanup.",
 					width = "full",
 					order = 4,
 					disabled = function() return Get(nil, "enabled") ~= true end,
@@ -459,15 +586,33 @@ function JustJunk.ConfigUI.CreateSellingOptions()
 				cleanupValuePercent = {
 					type = "range",
 					name = "Cleanup Value Cutoff (%)",
-					desc = "Non-stackable junk must be worth less than this percentage of the average occupied bag-slot value. 5% is conservative; 10% is more aggressive. Items JustJunk would keep remain protected.",
+					desc = "Eligible junk must be worth less than this percentage of the average occupied bag-slot value; zero-value grey trash is also eligible. 5% is conservative; 10% is more aggressive.",
 					min = 1, max = 10, step = 1,
 					order = 5,
 					get = function() return Get("merchant", "cleanupValuePercent") end,
 					set = Set("merchant", "cleanupValuePercent"),
 				},
+				cleanupGreyStacks = {
+					type = "toggle",
+					name = "Include Grey Stacks in Cleanup",
+					desc = "Include stackable grey junk, valued by the entire stack. Off by default.",
+					order = 6,
+					get = function() return Get("merchant", "cleanupGreyStacks") == true end,
+					set = Set("merchant", "cleanupGreyStacks"),
+				},
+				proactiveCleanup = {
+					type = "toggle",
+					name = "Offer Cleanup When Bags Are Nearly Full",
+					desc = "Offer a cleanup review when two or fewer general-purpose bag slots are free and eligible junk exists. Offers once until more than two slots are free. Nothing is deleted without confirmation. Off by default.",
+					width = "full",
+					order = 7,
+					get = function() return Get("merchant", "proactiveCleanup") == true end,
+					set = Set("merchant", "proactiveCleanup"),
+				},
 			},
 		},
 		overrides = CreateOverrideOptions(),
+		logistics = CreateLogisticsOptions(),
 	}
 
 	if gearConfig then
@@ -478,6 +623,9 @@ function JustJunk.ConfigUI.CreateSellingOptions()
 	local categoryOptions = GenerateCategoryOptions(CATEGORY_CONFIGS.selling)
 	for key, value in pairs(categoryOptions) do
 		args[key] = value
+	end
+	if args.tradegoods then
+		AddMaterialOptions(args.tradegoods.args)
 	end
 
 	return {

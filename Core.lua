@@ -25,7 +25,6 @@ local eventsRegistered = false
 local sellingActive = false
 local merchantSalePaused = false
 local buybackHooked = false
-local configReady = false
 local saleSummaryPrinted = false
 local pendingLootReplacement = nil
 local lootGeneration = 0
@@ -33,8 +32,11 @@ local lootWindowOpen = false
 local lootSkipMessagePrinted = false
 local autoLootActive = false
 local REPLACE_LOOT_POPUP = "JUSTJUNK_REPLACE_LOOT"
+local MAKE_ROOM_POPUP = "JUSTJUNK_MAKE_ROOM"
 local CLEANUP_POPUP = "JUSTJUNK_CLEANUP_JUNK"
+local PROACTIVE_CLEANUP_POPUP = "JUSTJUNK_PROACTIVE_CLEANUP"
 local pendingCleanup = nil
+local proactiveCleanupOffered = false
 local CancelPendingLootReplacement
 local CancelCleanup
 local ShowNextCleanupItem
@@ -52,11 +54,19 @@ local function CanReplaceLoot()
 		and JustJunk.ConfigModule.Get("merchant", "replaceJunkWhenFull") == true
 end
 
+local function IsQuestLoot(slot, link)
+	local _, _, _, _, _, _, isQuestItem, questID = GetLootSlotInfo(slot)
+	if isQuestItem or (type(questID) == "number" and questID > 0) then return true end
+	local _, _, _, _, _, _, _, _, _, _, _, classID, _, bindType = C_Item.GetItemInfo(link)
+	return classID == JustJunk.ITEM_CLASS.QUESTITEM or bindType == JustJunk.BIND_TYPE.QUEST
+end
+
 local function LootStillAvailable(pending)
 	local function Matches(slot)
 		if GetLootSlotLink(slot) ~= pending.lootLink then return false end
 		local _, _, count, _, _, locked = GetLootSlotInfo(slot)
 		return not locked and count == pending.lootCount
+			and IsQuestLoot(slot, pending.lootLink) == pending.isQuestLoot
 	end
 	if Matches(pending.lootSlot) then return true end
 	for slot = 1, (GetNumLootItems and GetNumLootItems() or 0) do
@@ -117,7 +127,9 @@ if StaticPopupDialogs then
 				return
 			end
 
-			local current = JustJunk.ItemEngine.FindLowestValueJunkForLoot(pending.lootLink, pending.lootCount)
+			local current = JustJunk.ItemEngine.FindLowestValueJunkForLoot(
+				pending.lootLink, pending.lootCount, pending.isQuestLoot
+			)
 			if not SameJunkItem(current, pending.junk) or current.lootValue ~= pending.junk.lootValue then
 				JustJunk.Utils.Print("Your bags or prices changed; nothing was destroyed. Try looting again.")
 				CancelPendingLootReplacement()
@@ -195,6 +207,58 @@ if StaticPopupDialogs then
 		whileDead = false,
 		hideOnEscape = true,
 		preferredIndex = 3,
+	}
+
+	StaticPopupDialogs[MAKE_ROOM_POPUP] = {
+		text = "Bags are full and the loot is not available to inspect. Permanently destroy %s? You must retry looting manually.",
+		button1 = "Destroy",
+		button2 = CANCEL,
+		OnAccept = function(self, pending)
+			if not pending or pending ~= pendingLootReplacement or pending.phase ~= "confirm_destroy" then return end
+			local current = CanReplaceLoot() and not lootWindowOpen
+				and GetNumLootItems() == 0 and JustJunk.ItemEngine.FindLowestValueJunkForRoom()
+			if not SameJunkItem(current, pending.junk) then
+				JustJunk.Utils.Print("Your bags or loot changed; nothing was destroyed. Try again.")
+				CancelPendingLootReplacement()
+				return
+			end
+			pending.phase = "deleting"
+			if not DestroyJunkStack(current) then
+				CancelPendingLootReplacement()
+				return
+			end
+			JustJunk.Utils.ScheduleOnce("loot_delete_timeout", 3, function()
+				if pendingLootReplacement == pending and pending.phase == "deleting" then
+					JustJunk.Utils.Print("Could not confirm a free bag slot; check your bags.")
+					CancelPendingLootReplacement()
+				end
+			end)
+		end,
+		OnCancel = function(self, pending)
+			if pending == pendingLootReplacement then CancelPendingLootReplacement() end
+		end,
+		OnHide = function()
+			if pendingLootReplacement and pendingLootReplacement.noLoot
+				and pendingLootReplacement.phase == "confirm_destroy" then pendingLootReplacement = nil end
+		end,
+		showAlert = true, timeout = 0, whileDead = false, hideOnEscape = true, preferredIndex = 3,
+	}
+
+	StaticPopupDialogs[PROACTIVE_CLEANUP_POPUP] = {
+		text = "Your bags have two or fewer free general-purpose slots. Review low-value junk for cleanup?",
+		button1 = "Review",
+		button2 = CANCEL,
+		OnAccept = function()
+			if CanDestroyJunk() and not lootWindowOpen and GetNumLootItems() == 0
+				and not pendingLootReplacement and not pendingCleanup
+				and JustJunk.ConfigModule.Get("merchant", "proactiveCleanup") == true
+				and JustJunk.ItemEngine.GetFreeGeneralSlots() <= 2 then
+				JustJunk.StartJunkCleanup()
+			else
+				JustJunk.Utils.Print("Cleanup review is no longer available; nothing was destroyed.")
+			end
+		end,
+		showAlert = true, timeout = 0, whileDead = false, hideOnEscape = true, preferredIndex = 3,
 	}
 end
 
@@ -303,6 +367,9 @@ local function OnConfigChanged(module, key, value)
 		if key == "replaceJunkWhenFull" and value ~= true then
 			CancelPendingLootReplacement()
 		end
+		if key == "proactiveCleanup" and value ~= true and StaticPopup_Hide then
+			StaticPopup_Hide(PROACTIVE_CLEANUP_POPUP)
+		end
 
 		if key == "preferredPricingSource" and JustJunk.MarketEngine and JustJunk.MarketEngine.ClearCache then
 			JustJunk.MarketEngine.ClearCache()
@@ -312,6 +379,7 @@ local function OnConfigChanged(module, key, value)
 
 	if not module and key == "enabled" and value == false then
 		sellingActive = false
+		if StaticPopup_Hide then StaticPopup_Hide(PROACTIVE_CLEANUP_POPUP) end
 	end
 end
 
@@ -409,7 +477,9 @@ local function FindPendingLootSlots()
 		if link then
 			local count = GetLootSlotCount(slot)
 			if count then
-				candidates[#candidates + 1] = { slot = slot, link = link, count = count }
+				candidates[#candidates + 1] = {
+					slot = slot, link = link, count = count, isQuestLoot = IsQuestLoot(slot, link),
+				}
 			end
 		end
 	end
@@ -433,6 +503,22 @@ local function HandleFullBags(notify, retries)
 			return
 		end
 		local slots = GetNumLootItems and GetNumLootItems() or 0
+		if notify and slots == 0 and not lootWindowOpen then
+			local junk = JustJunk.ItemEngine.FindLowestValueJunkForRoom()
+			if junk then
+				pendingLootReplacement = { phase = "confirm_destroy", noLoot = true, junk = junk }
+				if not StaticPopup_Show(MAKE_ROOM_POPUP,
+					junk.itemLink .. " x" .. junk.stackCount .. " (" .. JustJunk.Utils.FormatMoney(junk.value) .. ")",
+					nil, pendingLootReplacement) then
+					JustJunk.Utils.Print("Could not show the make-room confirmation; nothing was destroyed.")
+					CancelPendingLootReplacement()
+				end
+			elseif not lootSkipMessagePrinted then
+				JustJunk.Utils.Print("Make Room: no safely priced junk or a general-purpose slot is already free. No items were destroyed.")
+				lootSkipMessagePrinted = true
+			end
+			return
+		end
 		JustJunk.Utils.Debug("Core", "Make Room: no readable unlocked loot after retries; slots=" .. slots)
 		for slot = 1, slots do
 			local _, name, count, currency, quality, locked = GetLootSlotInfo(slot)
@@ -446,9 +532,12 @@ local function HandleFullBags(notify, retries)
 
 	local selectedLoot, junk, skipReason
 	for _, candidate in ipairs(candidates) do
-		local candidateJunk, reason = JustJunk.ItemEngine.FindLowestValueJunkForLoot(candidate.link, candidate.count)
+		local candidateJunk, reason = JustJunk.ItemEngine.FindLowestValueJunkForLoot(
+			candidate.link, candidate.count, candidate.isQuestLoot
+		)
 		if candidateJunk then
-			if not junk or candidateJunk.lootValue > junk.lootValue then
+			if not junk or (candidate.isQuestLoot and not selectedLoot.isQuestLoot)
+				or (candidate.isQuestLoot == selectedLoot.isQuestLoot and candidateJunk.lootValue > junk.lootValue) then
 				selectedLoot, junk = candidate, candidateJunk
 			end
 		else
@@ -469,12 +558,14 @@ local function HandleFullBags(notify, retries)
 		lootSlot = selectedLoot.slot,
 		lootLink = selectedLoot.link,
 		lootCount = selectedLoot.count,
+		isQuestLoot = selectedLoot.isQuestLoot,
 		junk = junk,
 	}
 	local dialog = StaticPopup_Show(
 		REPLACE_LOOT_POPUP,
 		junk.itemLink .. " x" .. junk.stackCount .. " (" .. JustJunk.Utils.FormatMoney(junk.value) .. ")",
-		selectedLoot.link .. " x" .. selectedLoot.count .. " (" .. JustJunk.Utils.FormatMoney(junk.lootValue) .. ")",
+		selectedLoot.link .. " x" .. selectedLoot.count .. (selectedLoot.isQuestLoot
+			and " (quest item)" or " (" .. JustJunk.Utils.FormatMoney(junk.lootValue) .. ")"),
 		pendingLootReplacement
 	)
 	if not dialog then
@@ -499,6 +590,22 @@ function JustJunk.SetAutoLootActive(active)
 	autoLootActive = active == true
 end
 
+local function CheckProactiveCleanup()
+	local free = JustJunk.ItemEngine.GetFreeGeneralSlots()
+	if free > 2 then proactiveCleanupOffered = false; return end
+	if proactiveCleanupOffered or pendingCleanup or pendingLootReplacement or lootWindowOpen or autoLootActive
+		or not CanDestroyJunk() or (GetNumLootItems and GetNumLootItems() > 0)
+		or JustJunk.ConfigModule.Get("merchant", "proactiveCleanup") ~= true
+		or not (StaticPopup_Show and StaticPopupDialogs) then return end
+	local junk = JustJunk.ItemEngine.FindLowestValueJunkForCleanup()
+	if not junk then return end
+	if StaticPopup_Show(PROACTIVE_CLEANUP_POPUP) then
+		proactiveCleanupOffered = true
+	else
+		JustJunk.Utils.Print("Could not show the cleanup review; nothing was destroyed.")
+	end
+end
+
 local function HandleBagUpdate()
 	if pendingCleanup and pendingCleanup.phase == "deleting" then
 		local cleanup = pendingCleanup
@@ -518,6 +625,12 @@ local function HandleBagUpdate()
 	local current = C_Container.GetContainerItemInfo(pending.junk.bag, pending.junk.slot)
 	if current then return end
 
+	if pending.noLoot then
+		JustJunk.Utils.Print("Destroyed " .. pending.junk.itemLink .. ". Retry looting manually.")
+		CancelPendingLootReplacement()
+		return
+	end
+
 	if not CanReplaceLoot() or not LootStillAvailable(pending) then
 		JustJunk.Utils.Print("Junk was destroyed, but the loot cannot be retried safely. Loot manually.")
 		CancelPendingLootReplacement()
@@ -536,6 +649,7 @@ CancelPendingLootReplacement = function()
 	lootSkipMessagePrinted = false
 	if StaticPopup_Hide then
 		StaticPopup_Hide(REPLACE_LOOT_POPUP)
+		StaticPopup_Hide(MAKE_ROOM_POPUP)
 	end
 end
 
@@ -561,7 +675,7 @@ ShowNextCleanupItem = function()
 	end
 	if not junk then
 		JustJunk.Utils.Print("Cleanup finished: " .. cleanup.destroyed
-			.. " item(s) destroyed; no more eligible non-stackable junk below the cleanup threshold.")
+			.. " stack(s) destroyed; no more eligible junk below the cleanup threshold.")
 		CancelCleanup()
 		return
 	end
@@ -570,12 +684,12 @@ ShowNextCleanupItem = function()
 	cleanup.junk = junk
 	cleanup.phase = "confirm_destroy"
 	local dialog = StaticPopup_Show(CLEANUP_POPUP,
-		junk.itemLink .. " (" .. JustJunk.Utils.FormatMoney(junk.value) .. ")",
-		report.count .. " eligible item(s), worth " .. JustJunk.Utils.FormatMoney(report.totalValue)
+		junk.itemLink .. " x" .. junk.stackCount .. " (" .. JustJunk.Utils.FormatMoney(junk.value) .. ")",
+		report.count .. " eligible stack(s), worth " .. JustJunk.Utils.FormatMoney(report.totalValue)
 			.. " in total. Average occupied bag slot: " .. JustJunk.Utils.FormatMoney(report.average)
-			.. ".\nNon-stackable junk must be below " .. report.percent
+			.. ".\nJunk must be below " .. report.percent
 			.. "% of that average, capped at " .. JustJunk.Utils.FormatMoney(report.cutoff)
-			.. " for this pass. One item is deleted per click.",
+			.. " for this pass (zero-value junk is also eligible). One stack is deleted per click.",
 		cleanup)
 	if not dialog then
 		JustJunk.Utils.Print("Could not show the cleanup confirmation; nothing was destroyed.")
@@ -633,6 +747,7 @@ local function UnregisterEvents()
 		lootWindowOpen = false
 		CancelPendingLootReplacement()
 		CancelCleanup()
+		if StaticPopup_Hide then StaticPopup_Hide(PROACTIVE_CLEANUP_POPUP) end
 		
 		for _, moduleName in ipairs(moduleList) do
 			DispatchToModule(moduleName, "OnDisable")
@@ -658,12 +773,15 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
 		local errorType, message = ...
 		if (ERR_INV_FULL and (errorType == ERR_INV_FULL or message == ERR_INV_FULL))
 			or (ERR_BAG_FULL and message == ERR_BAG_FULL)
-			or (ERR_LOOT_BAG_FULL and message == ERR_LOOT_BAG_FULL) then
+			or (ERR_LOOT_BAG_FULL and message == ERR_LOOT_BAG_FULL)
+			or (ERR_LOOT_NO_SPACE and message == ERR_LOOT_NO_SPACE)
+			or message == "Inventory is full." then
 			ScheduleLootReplacementCheck(0, true)
 		end
 		return
 	elseif event == "BAG_UPDATE_DELAYED" then
 		HandleBagUpdate()
+		CheckProactiveCleanup()
 		return
 	elseif event == "LOOT_CLOSED" then
 		if pendingLootReplacement then
@@ -672,10 +790,12 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
 		lootWindowOpen = false
 		autoLootActive = false
 		CancelPendingLootReplacement()
+		CheckProactiveCleanup()
 		return
 	elseif event == "LOOT_OPENED" then
 		lootWindowOpen = true
 		CancelCleanup()
+		if StaticPopup_Hide then StaticPopup_Hide(PROACTIVE_CLEANUP_POPUP) end
 		-- Let normal looting settle before checking what remains in full bags.
 		ScheduleLootReplacementCheck(0.2, false)
 		return
@@ -732,7 +852,6 @@ initFrame:SetScript("OnEvent", function(self, event, loadedAddonName)
 		-- Initialize config module first
 		if JustJunk.ConfigModule and JustJunk.ConfigModule.Initialize then
 			JustJunk.ConfigModule.Initialize()
-			configReady = true
 			if JustJunk.ConfigModule.RegisterSettingListener then
 				JustJunk.ConfigModule.RegisterSettingListener("Core", OnConfigChanged)
 			end

@@ -1,0 +1,63 @@
+# Development tooling
+
+## Tests
+
+`python tools/run_lua_tests.py` runs every `Tests/*.lua` under Lua 5.1
+([lupa](https://pypi.org/project/lupa/), `python -m pip install lupa`), once as Retail and
+once as WoW Forever. The JustLoot handoff cases load `..\JustLoot\JustLoot.lua`, so a JustLoot
+checkout must sit next to this one. See [CLIENT_COMPAT.md](CLIENT_COMPAT.md#rules).
+
+Those handoff cases therefore test JustLoot's working tree, not a release. `LoadJustLoot`
+returns the first frame `JustLoot.lua` creates (its event frame); a JustLoot change to its
+timing or event handling can fail them without any JustJunk change. Fix the expectation in the
+JustLoot handoff test, not JustJunk, when only JustLoot moved.
+
+Each case is a `tests["..."]` entry in the file; `PASS`/`FAIL` lines name it. For a bug in logic
+the tests can reach, add the failing case first.
+
+The engines cache WoW globals as file locals at load (`local GetInventoryItemLink = ...`), so a
+test that replaces one after `NewEnvironment()` has no effect. Route such mocks through `env`
+state the default stub reads instead (equipped items: `e.equipped[slot] = link`).
+
+## Lua static analysis
+
+```
+tools/check.ps1                 # whole addon (per .luacheckrc)
+tools/check.ps1 Core.lua ...    # just the files you touched
+```
+
+`check.ps1` prefers **luacheck** and falls back to a **luaparser** syntax check. Neither binary is
+committed: it uses `tools/luacheck.exe` when present, otherwise the one in the sibling development
+checkout's `tools` folder, otherwise one on `PATH`. With luaparser installed it also checks the
+Lua 5.1 compile limits (60 upvalues and 200 locals per function). Add no errors or new warnings.
+
+`read_globals` in [.luacheckrc](../.luacheckrc) lists the WoW API the addon actually uses. Add a
+name only after confirming the API exists.
+
+## Runtime test sync
+
+Edit and test in the development checkout, never in the runtime copy
+(`D:\.src\WOW\runtime\JustJunk\JustJunk`) that both clients load through junctions. After tests and
+the Lua check pass, deploy with:
+
+```
+python ..\..\tools\deploy.py --apply JustJunk
+```
+
+It copies what differs, never deletes, verifies the runtime against the checkout and checks both
+client junctions. Running it without `--apply` only prints the plan. Documentation-only changes need
+no sync. A running client needs a `/reload` to pick up the change.
+
+## Build and release
+
+Only act on explicit authorization. A cleanup or test is not a release request.
+
+- Track pending player-facing changes in `UNRELEASED.md`.
+- `.\release.ps1 -Version X.Y.Z` promotes `UNRELEASED.md` into `CHANGELOG.md` under the new
+  version, bumps `JustJunk.toc` and resets `UNRELEASED.md`. It does not commit.
+- Review the diff, commit, then `git tag vX.Y.Z` and push the branch and the tag by name:
+  `git push origin vX.Y.Z`. The tag push triggers
+  [release.yml](../.github/workflows/release.yml) and the CurseForge upload. Do not rely on
+  `--follow-tags`: it skips lightweight tags.
+- `.\build.ps1` builds a local test ZIP in `dist\` from the files the TOC loads. It does not
+  publish.

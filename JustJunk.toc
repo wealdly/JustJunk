@@ -1,11 +1,11 @@
-## Interface: 120105, 16001
+## Interface: 120107, 16001
 ## Title: JustJunk
 ## Notes: Intelligent junk selling with market price awareness
 ## Author: wealdly
 ## Version: 1.2.0
 ## License: GPL-3.0-or-later
 ## SavedVariables: JustJunkDB
-## OptionalDeps: JustQuest
+## OptionalDeps: JustGear, JustQuest
 ## IconTexture: Interface\ICONS\INV_Misc_Bag_10
 ## X-Category: Inventory & Equipment
 
@@ -29,6 +29,7 @@ Config_Core.lua
 MarketEngine.lua
 ItemEngine.lua
 BagMarkers.lua
+TooltipStyle.lua
 ItemControls.lua
 SortEngine.lua
 BankEngine.lua

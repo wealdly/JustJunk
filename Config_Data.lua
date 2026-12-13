@@ -28,7 +28,7 @@ JustJunk.ConfigData.CATEGORY_CONFIGS = {
 			desc = IS_FOREVER
 				and "Sell confirmed non-upgrades using the shared class/role scorer. Missing or uncertain scores keep gear."
 				or "Sell low-value gear (protected by item level), and armor of a type your class can't use.",
-			thresholdDesc = "Keep gear worth more than this on the auction house.",
+			thresholdDesc = "Keep gear whose AH profit per sale, after the AH cut, vendor price and Auction Logistics costs, is above this.",
 		},
 		{
 			key = "Consumables",
@@ -38,7 +38,7 @@ JustJunk.ConfigData.CATEGORY_CONFIGS = {
 			thresholdKey = "consumableKeepAbove",
 			perStack = true,
 			desc = "Sell low-value consumables and related items.",
-			thresholdDesc = "Keep consumables whose stack is worth more than this on the auction house. Unpriced consumables are sold.",
+			thresholdDesc = "Keep consumables whose stack AH profit, after the AH cut, vendor price and Auction Logistics costs, is above this. Unpriced consumables are sold.",
 		},
 		{
 			key = "TradeGoods",
@@ -48,7 +48,7 @@ JustJunk.ConfigData.CATEGORY_CONFIGS = {
 			thresholdKey = "tradeGoodKeepAbove",
 			perStack = true,
 			desc = "Sell low-value trade goods and reagents.",
-			thresholdDesc = "Keep trade goods worth more than this on the auction house. Materials you can gather or craft count as a full stack (they build back up); others count only the units you carry. Unpriced trade goods are sold.",
+			thresholdDesc = "Keep trade goods whose AH profit, after the AH cut, vendor price and Auction Logistics costs, is above this. Materials you can gather or craft count as a full stack (they build back up); others count only the units you carry. Unpriced trade goods are sold.",
 		},
 		{
 			key = "Recipes",
@@ -57,7 +57,7 @@ JustJunk.ConfigData.CATEGORY_CONFIGS = {
 			qualityKey = "maxRecipeQuality",
 			thresholdKey = "recipeKeepAbove",
 			desc = "Sell recipes you already know.",
-			thresholdDesc = "Keep recipes worth more than this on the auction house.",
+			thresholdDesc = "Keep recipes whose AH profit per sale, after the AH cut, vendor price and Auction Logistics costs, is above this.",
 		},
 	}
 }
@@ -82,6 +82,8 @@ JustJunk.ConfigData.defaults = {
 			sellGreyJunk = true,
 			replaceJunkWhenFull = false,
 			cleanupValuePercent = 5,
+			cleanupGreyStacks = false,
+			proactiveCleanup = false,
 			showSellMarkers = true,
 			showDecisionTooltips = true,
 			sellMarkerStyle = "coin",
@@ -102,27 +104,59 @@ JustJunk.ConfigData.defaults = {
 			-- are situational swaps rather than gear that must be held back.
 			protectEquipmentSets = true,
 
+			-- Enchanters keep disenchantable green, blue and epic armor and weapons
+			-- (soulbound included) to disenchant rather than sell.
+			keepGreensForDisenchanting = true,
+
+			-- Keep crafting materials for your own professions: the reagents of the
+			-- recipes in each profession window, learned or not (read when you
+			-- open it), plus the material types that profession crafts with.
+			keepCraftingMaterials = true,
+			-- Leveling mode: of professions whose window has been read, keep only
+			-- materials a recipe (learned or not) can still give skill for.
+			levelingMaterialsOnly = false,
+
 			-- Per category: enable, highest quality eligible to sell, and the
-			-- auction-house value above which the item is kept (in copper).
+			-- AH profit above which the item is kept (in copper; see Auction
+			-- logistics below). Forever values are tuned to what a leveling
+			-- character actually posts (Nov 2026 posting history): belts, shirts
+			-- and bracers clearing 25-75c after the AH cut and vendor price, fish,
+			-- meat and cloth stacks clearing 75c-1s. With a listing costing about
+			-- 39c of time (25s/hour below), these keep those and vendor the pieces
+			-- that clear only a few copper.
 			enableGear = true,
 			maxGearQuality = 4,
-			-- Forever: 10g keeps BoE greens/blues worth posting, sells leveling chaff.
-			gearKeepAbove = IS_FOREVER and 100000 or 7500000, -- 10g / 750g
+			gearKeepAbove = IS_FOREVER and 20 or 7500000, -- 20c / 750g
 
 			enableConsumables = true,
 			maxConsumableQuality = 1,
-			-- Forever: 2g is roughly a stack of mid-level potions or food.
-			consumableKeepAbove = IS_FOREVER and 20000 or 200000, -- 2g / 20g
+			consumableKeepAbove = IS_FOREVER and 25 or 200000, -- 25c / 20g
 
 			enableTradeGoods = true,
 			maxTradeGoodQuality = 2,
-			-- Forever: 3g keeps wool/silk and better, sells linen and copper-tier stacks.
-			tradeGoodKeepAbove = IS_FOREVER and 30000 or 500000, -- 3g / 50g
+			tradeGoodKeepAbove = IS_FOREVER and 25 or 500000, -- 25c / 50g
 
 			enableRecipes = true,
 			maxRecipeQuality = 2,
-			-- Forever: most vendor-tier recipes resell under 5g; rare drops go well above.
-			recipeKeepAbove = IS_FOREVER and 50000 or 5000000, -- 5g / 500g
+			recipeKeepAbove = IS_FOREVER and 25 or 5000000, -- 25c / 500g
+
+			-- Auction logistics. The keep-above values are compared with the AH
+			-- profit per sale after the AH cut, the vendor price given up, and the
+			-- play time it takes to get the item sold: the trip to the AH (shared by
+			-- everything posted that trip) plus posting, repeated for listings that
+			-- don't sell. "travel" walks to the AH, "mail" sends it to an AH alt
+			-- (adds postage), "atAH" means you are there anyway (no trip cost).
+			ahLogistics = "travel",
+			ahTripMinutes = 3,
+			ahPostSeconds = 10,
+			ahSellThroughPercent = 50,
+			-- Used until AH visits have been seen to learn the real number of
+			-- postings per trip (stored as ahLearnedItemsPerTrip, no default).
+			ahItemsPerTrip = 10,
+			-- What an hour of play time is worth. Forever: leveling characters hold
+			-- a few to a few dozen silver, so 25s/hour; a listing then costs about
+			-- 39c. Retail: 10,000g/hour.
+			goldPerHour = IS_FOREVER and 2500 or 100000000, -- 25s / 10,000g
 		}
 	}
 }

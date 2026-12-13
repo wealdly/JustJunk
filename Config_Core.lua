@@ -22,6 +22,7 @@ end
 local database = {}
 local debugMode = false
 local settingListeners = {}
+local HandleSlashCommand -- defined below; Initialize() registers it after the file loads
 
 ----------------------------------------------------------------------
 -- Utilities
@@ -255,10 +256,8 @@ local function ShowStatus()
 	end
 
 	if JustJunk.IS_FOREVER then
-		local provider = rawget(_G, "JustQuest")
-		local scoring = provider and provider.GearScoring
-		local available = scoring and scoring.version == 1 and type(scoring.EvaluateItem) == "function"
-		print("  Gear scoring: " .. (available and "class/role stats" or "unavailable (non-grey gear kept)"))
+		local available = JustJunk.ItemEngine and JustJunk.ItemEngine.GetGearScoring()
+		print("  Gear scoring: " .. (available and "class/role stats" or "unavailable: needs JustGear (non-grey gear kept)"))
 	elseif rawget(_G, "PawnIsInitialized") then
 		local on = JustJunk.ConfigModule.Get("merchant", "usePawnUpgradeCheck") ~= false
 		print("  Pawn: detected (sell non-upgrades " .. OnOff(on) .. ")")
@@ -428,7 +427,7 @@ local function ShowSlashHelp()
 	print("  /jj clear <itemLink|itemID> - Remove manual override")
 	print("  /jj overrides - Show override list counts")
 	print("  /jj bank - Pull sellable junk from the bank into your bags")
-	print("  /jj cleanup - Review and destroy very low-value non-stackable junk, one click per item")
+	print("  /jj cleanup - Review and destroy very low-value junk, one click per stack")
 	print("  /jj inspect modules - Show addon/module/source status")
 	print("  /jj inspect pricing <itemLink|itemID> - Show per-source pricing diagnostics")
 	print("  /jj inspect markers - Show marker settings/mapping diagnostics")

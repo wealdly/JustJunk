@@ -31,6 +31,7 @@ JustJunk.ITEM_CLASS = {
 	ITEM_ENHANCEMENT = Enum.ItemClass.ItemEnhancement or 8,
 	RECIPE = Enum.ItemClass.Recipe or 9,
 	QUESTITEM = Enum.ItemClass.Questitem or 12,
+	KEY = Enum.ItemClass.Key or 13,
 	MISCELLANEOUS = Enum.ItemClass.Miscellaneous or 15,
 	BATTLEPET = Enum.ItemClass.Battlepet or 17,
 	HOUSING = Enum.ItemClass.Housing or 20

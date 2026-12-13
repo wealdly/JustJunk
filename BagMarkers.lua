@@ -297,12 +297,22 @@ function JustJunk.BagMarkers.Initialize()
             consumableKeepAbove = true,
             tradeGoodKeepAbove = true,
             recipeKeepAbove = true,
+            goldPerHour = true,
+            ahTripMinutes = true,
+            ahPostSeconds = true,
+            ahSellThroughPercent = true,
+            ahItemsPerTrip = true,
         }
         JustJunk.ConfigModule.RegisterSettingListener("BagMarkers", function(module, key)
             if module ~= "merchant" then return end
             if SKIP_MARKER_REFRESH[key] then return end
 
             RefreshMarkerSettings()
+            -- Listeners run in no fixed order, and decisions read the settings
+            -- snapshot a merchant visit left behind; rebuild it before repainting.
+            if JustJunk.ItemEngine and JustJunk.ItemEngine.RefreshSessionSettings then
+                JustJunk.ItemEngine.RefreshSessionSettings()
+            end
 
             if markersEnabled then
                 JustJunk.BagMarkers.UpdateAll()

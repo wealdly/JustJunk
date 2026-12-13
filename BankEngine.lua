@@ -287,6 +287,19 @@ local function SaveButtonOffset(b)
 	b:SetPoint("TOPRIGHT", frame, "TOPRIGHT", dx, dy)
 end
 
+-- WoW Forever has no warband bank.
+function JustJunk.BankEngine.PullButtonTooltip(tooltip)
+	tooltip:SetText("Pull Junk")
+	local bank = JustJunk.IS_FOREVER and "your bank" or "your bank and warband bank"
+	tooltip:AddLine("Move sell-worthy junk from " .. bank .. " into your bags.", 1, 1, 1, true)
+	tooltip:AddLine("Drag to move.", 0x80 / 255, 0x80 / 255, 0x80 / 255)
+end
+
+function JustJunk.BankEngine.LauncherTooltip(tooltip)
+	tooltip:AddLine("JustJunk")
+	tooltip:AddLine("At the bank: click to pull junk into your bags.", 1, 1, 1, true)
+end
+
 local function EnsureButton()
 	if button then return button end
 
@@ -318,9 +331,7 @@ local function EnsureButton()
 	b:SetScript("OnClick", function() JustJunk.BankEngine.ScanAndPull() end)
 	b:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-		GameTooltip:SetText("JustJunk: Pull Junk")
-		GameTooltip:AddLine("Move sell-worthy junk from your bank and warband bank into your bags, ready to vendor.", 1, 1, 1, true)
-		GameTooltip:AddLine("Drag to reposition.", 0.6, 0.6, 0.6)
+		JustJunk.BankEngine.PullButtonTooltip(GameTooltip)
 		GameTooltip:Show()
 	end)
 	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -365,10 +376,7 @@ local function RegisterLauncher()
 		icon = "Interface\\ICONS\\INV_Misc_Coin_01",
 		label = "JustJunk",
 		OnClick = function() JustJunk.BankEngine.ScanAndPull() end,
-		OnTooltipShow = function(tooltip)
-			tooltip:AddLine("JustJunk")
-			tooltip:AddLine("Open your bank, then click to pull sell-worthy junk into your bags.", 1, 1, 1)
-		end,
+		OnTooltipShow = function(tooltip) JustJunk.BankEngine.LauncherTooltip(tooltip) end,
 	})
 
 	if not dbicon:IsRegistered("JustJunk") then

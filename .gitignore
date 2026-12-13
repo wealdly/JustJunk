@@ -3,10 +3,17 @@ dist/
 
 # Development files
 .luarc.json
+# Claude Code session files and the local CLAUDE.md (it only imports AGENTS.md).
 .claude/
 CLAUDE.md
 .vscode/
 *.code-workspace
+
+# Python bytecode caches and the dev-only luacheck binary (tools/check.ps1)
+__pycache__/
+*.pyc
+.venv/
+tools/luacheck.exe
 
 # Duplicate nested Ace3 lib folders (packaging artifact)
 Libs/AceConfig-3.0/AceConfig-3.0/

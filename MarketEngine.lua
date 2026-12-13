@@ -14,11 +14,12 @@ local tonumber = tonumber
 local tostring = tostring
 local pairs = pairs
 local ipairs = ipairs
-local next = next
 local string = string
 
 local AUCTIONATOR_CALLER_ID = "JustJunk"
-local TSM_SOURCE_PRIORITY = {"dbminbuyout", "dbmarket", "dbhistorical", "vendorsell"}
+-- AH sources only: a vendor price here would make unpriced items look priced and defeat
+-- every keep-when-unknown rule (and stop the fallback to other pricing addons).
+local TSM_SOURCE_PRIORITY = {"dbminbuyout", "dbmarket", "dbhistorical"}
 
 -- Simple cache with TTL
 local priceCache = {}
@@ -367,6 +368,98 @@ JustJunk.MarketEngine.GetTSMPrice = GetTSMPrice
 JustJunk.MarketEngine.GetAuctionatorPrice = GetAuctionatorPrice
 JustJunk.MarketEngine.GetOribosPrice = GetOribosPrice
 
+----------------------------------------------------------------------
+-- Auction Logistics (what it costs to get an item sold on the AH)
+----------------------------------------------------------------------
+
+-- Faction auction house cut taken from each sale.
+local AH_CUT = 0.05
+-- Postage per mailed item, in copper.
+local POSTAGE_PER_ITEM = 30
+-- Sell-through is floored here so the relist cost of slow sellers stays bounded.
+local MIN_SELL_THROUGH = 0.2
+-- AH windows reopened within this many seconds count as the same trip.
+local TRIP_GAP_SECONDS = 600
+-- Weight of the newest trip when learning postings per trip.
+local TRIP_LEARN_WEIGHT = 0.3
+
+JustJunk.MarketEngine.AH_CUT = AH_CUT
+
+local function MerchantSetting(key)
+	return JustJunk.ConfigModule.Get("merchant", key)
+end
+
+-- Copper cost of getting one posting sold: posting time plus this posting's
+-- share of the trip, valued at goldPerHour, plus postage when mailing to an AH
+-- alt, divided by sell-through for the relists unsold listings need. Reads the
+-- merchant settings, or the same keys from a table given for testing.
+function JustJunk.MarketEngine.GetSaleCost(settings)
+	local get = settings and function(key) return settings[key] end or MerchantSetting
+	local logistics = get("ahLogistics")
+	local tripSeconds = logistics == "atAH" and 0 or get("ahTripMinutes") * 60
+	local itemsPerTrip = get("ahLearnedItemsPerTrip") or get("ahItemsPerTrip")
+
+	local perListing = (get("ahPostSeconds") + tripSeconds / itemsPerTrip) * get("goldPerHour") / 3600
+	if logistics == "mail" then
+		perListing = perListing + POSTAGE_PER_ITEM
+	end
+	return perListing / math.max(get("ahSellThroughPercent") / 100, MIN_SELL_THROUGH)
+end
+
+-- AH profit per sale over vendoring, in copper: proceeds after the AH cut, minus
+-- the vendor value given up, minus the sale cost from GetSaleCost.
+function JustJunk.MarketEngine.GetAuctionProfit(auctionValue, vendorValue, saleCost)
+	return auctionValue * (1 - AH_CUT) - vendorValue - saleCost
+end
+
+-- Learn how many postings a typical AH trip carries, so the trip cost is shared
+-- over a realistic number of items. Posts are counted by hooking the post calls,
+-- since a commodity post does not reliably raise an auction-created event.
+local tripPosts, tripBase, ahOpen, lastClose = 0, nil, false, nil
+
+local function CommitTrip()
+	if tripPosts <= 0 then return end
+	local learned = tripBase and (tripBase + (tripPosts - tripBase) * TRIP_LEARN_WEIGHT) or tripPosts
+	JustJunk.ConfigModule.Set("merchant", "ahLearnedItemsPerTrip", math.floor(learned * 10 + 0.5) / 10)
+end
+
+local function OnAuctionHouseEvent(_, event)
+	if event == "AUCTION_HOUSE_SHOW" then
+		if not lastClose or (GetTime() - lastClose) > TRIP_GAP_SECONDS then
+			tripPosts = 0
+			tripBase = tonumber(JustJunk.ConfigModule.Get("merchant", "ahLearnedItemsPerTrip"))
+		end
+		ahOpen = true
+	elseif event == "AUCTION_HOUSE_CLOSED" and ahOpen then
+		ahOpen = false
+		lastClose = GetTime()
+		CommitTrip()
+	end
+end
+
+local function OnPost()
+	if ahOpen then
+		tripPosts = tripPosts + 1
+	end
+end
+
+local function InstallTripTracking()
+	local auctionHouse = rawget(_G, "C_AuctionHouse")
+	if type(auctionHouse) ~= "table" or type(hooksecurefunc) ~= "function" then return end
+
+	for _, name in ipairs({"PostItem", "PostCommodity"}) do
+		if type(auctionHouse[name]) == "function" then
+			hooksecurefunc(auctionHouse, name, OnPost)
+		end
+	end
+
+	local frame = CreateFrame("FRAME")
+	frame:RegisterEvent("AUCTION_HOUSE_SHOW")
+	frame:RegisterEvent("AUCTION_HOUSE_CLOSED")
+	frame:SetScript("OnEvent", OnAuctionHouseEvent)
+end
+
 function JustJunk.MarketEngine.Initialize()
+	InstallTripTracking()
 	JustJunk.Utils.Debug("Market", "Market engine initialized")
 end

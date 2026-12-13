@@ -1,6 +1,6 @@
 # Client compatibility: Retail and WoW Forever in one addon
 
-One branch, one release, both clients (the JustAC model). Most of JustJunk is shared; what differs is
+One branch, one release, both clients. Most of JustJunk is shared; what differs is
 default thresholds and a short list of client behaviours.
 
 ## Rules
@@ -21,6 +21,7 @@ default thresholds and a short list of client behaviours.
 | `Config_Data.lua` defaults | Keep-above thresholds: gear 10g, consumables 2g, trade goods 3g, recipes 5g (Retail 750g / 20g / 50g / 500g). |
 | `Config_UI.lua` | Shows the Forever threshold controls and hides the Retail-only ones. |
 | `Config_Core.lua`, `ItemEngine.lua` | Forever-specific item checks and gear-scoring events. |
+| `ItemEngine.lua` `CORE_PROFESSIONS` | First Aid (129) keeps cloth before it is learned. Retail removed First Aid (its profession book reads only Cooking, Fishing and Archaeology as secondary), so Retail has Cooking alone. |
 
 ## Retail/Forever merge (2026-11-17)
 
@@ -30,7 +31,7 @@ for both clients:
 
 - Grey items are never valued by Auction House listings, for carried junk or incoming loot.
 - Make Room finds loot by scanning loot slots instead of hooking `LootSlot`, so it works with native
-  auto-loot and picks the most valuable remaining item that can be swapped.
+  auto-loot and prioritizes quest loot, then the most valuable remaining item that can be swapped.
 - Make Room also checks shortly after the loot window opens and when item data arrives. It still needs
   zero free general-purpose bag slots.
 - JustLoot handoff: `JustJunk.OnLootStalled()` and `JustJunk.SetAutoLootActive(active)`. Make Room
@@ -43,8 +44,7 @@ No client gate was needed.
 ## JustLoot handoff tests
 
 `Tests/JunkDisposal.lua` loads `..\JustLoot\JustLoot.lua` for the handoff cases, so a JustLoot
-checkout must sit next to this one. JustLoot was brought in line with these tests on 2026-11-17;
-all 40 cases pass on both clients.
+checkout must sit next to this one. Run the disposal suite for both client configurations.
 
 ## Versions
 

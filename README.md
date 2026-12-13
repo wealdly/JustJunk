@@ -7,9 +7,10 @@ A World of Warcraft addon that automatically sells everything in your bags that 
 JustJunk sells an item only when it can confidently classify it as not worth keeping. It **keeps** anything that is:
 
 - a potential gear **upgrade** - within your gear safety margin of what you have equipped in that slot
-- **worth your time to auction** - its AH value clears the per-category keep-above threshold
+- **worth your time to auction** - its AH profit clears the per-category keep-above threshold, after the AH cut, the vendor price you give up, and the time it takes to get it sold
 - worth **saving for an alt** - account-bound (BoA / BoW) items
-- a collectible or special item - toys, mounts, pets, currency, housing decor, quest items, unknown recipes, equipment-set pieces, manual keeps, and soulbound crafting materials
+- **essential** - Hearthstone, Soul Shards, profession tools, fishing poles, class reagents, keys, bags, items that start a quest, and non-grey items a vendor won't buy. These are never sold or destroyed by any feature, including Make Room and cleanup
+- a collectible or special item - toys, mounts, pets, currency, housing decor, quest items, items an active quest asks you to collect, unknown recipes, equipment-set pieces, manual keeps, soulbound crafting materials, materials your own professions craft with, and (for enchanters still leveling) greens to disenchant
 
 When in doubt, it keeps: if there's no price data for an item, or its type can't be classified, it stays in your bags. Grey/Poor items are the one exception - they're treated as junk and sold by default (toggle it off any time).
 
@@ -27,7 +28,7 @@ When in doubt, it keeps: if there's no price data for an item, or its type can't
 ### Smart Selling Pipeline
 
 - Per-category evaluation for gear, consumables, trade goods, and recipes
-- Each category has its own enable toggle, max quality, and "keep if worth more than X gold on the AH" value
+- Each category has its own enable toggle, max quality, and "keep if AH profit is above X gold" value
 - Recipes are only sold once you already know them
 - Soulbound, BoA, and BoW protection - account-bound items are kept unless they're grey consumables/trade goods
 - Reagents and enchanting materials are evaluated alongside trade goods; soulbound crafting materials are protected
@@ -37,6 +38,7 @@ When in doubt, it keeps: if there's no price data for an item, or its type can't
 ### Market-Aware Protection
 
 - Looks up auction value before selling and keeps anything worth meaningfully more on the AH
+- Auction Logistics: counts the trip to the auction house (or mailing to an AH alt, with postage), posting time, and relisting unsold items, valued at what your play time is worth. Learns how many items you post per trip so the trip cost is shared fairly
 - Configurable price-source order, with a no-data cache to avoid repeated lookups
 - Falls through to safe grey-item handling when no price data is available
 
@@ -62,15 +64,17 @@ When in doubt, it keeps: if there's no price data for an item, or its type can't
 
 ### Item Decision Tooltips
 
-- Bag-item tooltips explain whether an item is a sell candidate or should be kept, using the same rules as bag markers
-- Show vendor and available auction values for the actual stack; unknown prices are identified rather than assumed to be zero
+- Bag-item tooltips get one line saying whether JustJunk sells the item and, in a few words, why (for example "JustJunk sell (low AH value)"), using the same rules as bag markers
+- No JustJunk line means JustJunk won't sell the item. A keep only gets a line when its reason is news (for example "JustJunk keep (Tailoring material)"); greys and what the game's tooltip or JustGear's line already says get none
 - Toggle under **General > Interface > Item Decision Tooltips**
 
 ### Bag-Space Recovery
 
-- Optional full-bag loot replacement offers a lower-value junk stack for removal, with confirmation and item protections
-- `/jj cleanup` reviews very low-value non-stackable junk; its default cutoff is 5% of average occupied-slot value, configurable from 1% to 10%
-- Cleanup confirms one item per click, rechecks its identity and price, and never raises the initial cutoff as items are removed
+- Optional full-bag loot replacement offers a lower-value junk stack for removal, with confirmation and item protections; quest loot takes priority and may replace the cheapest eligible non-quest item even if it is not junk
+- If a full-bag error has no readable loot, Make Room offers a junk stack to remove before retrying manually
+- `/jj cleanup` reviews very low-value non-stackable junk; its default cutoff is 5% of average occupied-slot value, configurable from 1% to 10%. Zero-value grey junk is eligible even when the average is zero
+- Optional settings include grey stacks in cleanup and offer a review when two or fewer general-purpose slots are free; both are off by default
+- Cleanup confirms one stack per click, rechecks its identity and price, and never raises the initial cutoff as items are removed
 
 ## Installation
 
@@ -136,14 +140,11 @@ None are required, but installing at least one is recommended: without price dat
 
 Armor of a type your class can never wear (for example cloth or mail on a rogue) is sold whatever its item level, since it can never be an upgrade. This needs no add-on. Soulbound off-type pieces you can't use, sell, or pass to an alt are cleared out; valuable bind-on-equip pieces above your keep-above threshold are still kept for the auction house.
 
+Items an active quest needs are kept until the quest leaves your log, read from the game's own quest log. **[Questie](https://www.curseforge.com/wow/addons/questie)**'s quest database (QuestieDB) makes this exact when installed: it matches collect objectives by item ID, and also keeps items a quest still needs that aren't listed objectives (such as trade goods you hand in), the item a quest started from, and containers that hold any of these.
+
 **[Pawn](https://www.curseforge.com/wow/addons/pawn)** adds a further gear check. When Pawn is installed with an active stat scale, gear that sits inside the item-level safety margin is also sold if Pawn says it is not a stat upgrade for anything you have equipped, even when it carries a higher item level. Trinkets and artifacts are always kept, since their effects can't be judged by stats alone. Without Pawn, that near-item-level gear is kept as before, and gear worth more than your keep-above threshold on the auction house stays protected either way.
 
-## Development Workflow
-
-- Track pending changes in `UNRELEASED.md` (player-facing notes).
-- Cut a release with `.\release.ps1 -Version X.Y.Z` - promotes `UNRELEASED.md` into `CHANGELOG.md` under the new version, bumps the `.toc` version, and resets `UNRELEASED.md`.
-- Review the diff, then `git commit` → `git tag vX.Y.Z` → `git push --follow-tags`. The tag push triggers the CurseForge release workflow.
-- `.\build.ps1` produces a local ZIP for testing.
+With **JustGear** scoring your gear on Retail (its default), JustJunk follows JustGear's verdict instead of the item-level margin and Pawn: gear JustGear calls an upgrade or your call is kept, and gear it rates no upgrade is sold (a tradeable piece with no auction price, or worth more than your keep-above threshold, is still kept). When JustGear has no opinion, or Pawn is chosen in JustGear, the rules above decide.
 
 ## License
 

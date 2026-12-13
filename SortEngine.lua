@@ -66,9 +66,9 @@ local function QueueSort()
 	end)
 end
 
--- Custom bag replacements (Baganator, etc.) hide the Blizzard bag UI, so
+-- Custom bag replacements hide the Blizzard bag UI, so
 -- ContainerFrame.OpenBag never fires - but they still route player-initiated
--- opening through these shared globals (Baganator sets ToggleAllBags to its own
+-- opening through these shared globals (some set ToggleAllBags to their own
 -- opener). Debounce coalesces the overlap with the event above; the shared
 -- debounce key also means a stray toggle-close sort is cheap.
 -- ponytail: user-initiated toggles only - OpenAllBags (vendor/mail auto-open) is
