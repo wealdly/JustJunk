@@ -33,6 +33,7 @@ local REASON_TEXT = {
 	-- keep
 	["non-grey item, unknown market value"] = "unknown value",
 	["AH value loading"] = "AH value loading",
+	["no price source, auction value unknown"] = "no price source",
 	["grey selling disabled"] = "junk selling off",
 	["unknown recipe"] = "not learned",
 	["manually kept"] = "marked to keep",

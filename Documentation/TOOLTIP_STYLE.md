@@ -53,7 +53,7 @@ Sell: `no AH value`, `low AH value`, `already known`, `marked to sell`, `can't u
 `can't use yet`, `no upgrade`, `wrong armor type`, `low item level`; a soulbound sale is a bare
 `sell`.
 
-Keep: `unknown value`, `AH value loading`, `AH +12 40` with the game's gold and silver coin icons after the numbers (what auctioning gains over vendoring after costs; copper is dropped once there is silver, silver from 100 gold up; an icon counts as one character for the 40-character rule; in colour-blind mode the letters g, s, c replace the icons, since the coins differ by colour alone; `worth auctioning` only if the amount is unreadable), `above sell quality`, `<category> selling off`
+Keep: `unknown value`, `AH value loading`, `no price source`, `AH +12 40` with the game's gold and silver coin icons after the numbers (what auctioning gains over vendoring after costs; copper is dropped once there is silver, silver from 100 gold up; an icon counts as one character for the 40-character rule; in colour-blind mode the letters g, s, c replace the icons, since the coins differ by colour alone; `worth auctioning` only if the amount is unreadable), `above sell quality`, `<category> selling off`
 (`junk selling off` for greys), `not learned`, `marked to keep`, `collectible`, `housing`,
 `crafting material`, `<Profession> material`, `<Profession> tool`, `for your class`,
 `decipherable`, `soulbound consumable`, `buff food`, `buff item`, `healing item`, `recovery food`,
@@ -79,6 +79,11 @@ part the player can act on. The words name no price addon.
 `AH value loading` is a keep of its own: a price source is installed and has not read its prices
 yet, and the item would otherwise sell for having no AH value. It is kept until the answer is in,
 then decided as usual. The note never joins it: `keep (AH value loading)`, 23 characters.
+
+`no price source` is the keep for a consumable or trade good with no price when no installed
+price source prices that kind of item (none installed or loaded, or only one that prices gear):
+nobody looked, so it is not sold as `no AH value`. The note never joins it, since there is nothing
+to update: `keep (no price source)`. Not checked in game.
 
 One word for one fact, shared with JustGear: `no upgrade`, `your call`, `once usable`. US spelling
 (armor, gray in prose). No em dashes.

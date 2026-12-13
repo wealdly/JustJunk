@@ -1269,6 +1269,7 @@ tests["decision tooltips shorten engine reasons and drop the ones that add nothi
 		-- keep: value, settings, protection
 		["non-grey item, unknown market value"] = "unknown value",
 		["AH value loading"] = "AH value loading",
+		["no price source, auction value unknown"] = "no price source",
 		["worth more on AH (TSM: 1g 0s 0c, 50s 0c profit after costs)"] = "AH +50|A:coin-silver:0:0:2:0|a",
 		["worth more on AH (auctionator: 300g 0s 0c/stack, 212g 40s 7c profit after costs)"] = "AH +212|A:coin-gold:0:0:2:0|a",
 		["worth more on AH (auctionator: 20g 0s 0c, 12g 40s 7c profit after costs)"] = "AH +12|A:coin-gold:0:0:2:0|a 40|A:coin-silver:0:0:2:0|a",
@@ -2631,6 +2632,7 @@ tests["retail does not sell on Pawn's silence where Pawn declined to judge"] = f
 			function(e) e.PawnCommon.Scales.Other = { DoNotShow1HUpgrades = true } end, SELL },
 	}) do
 		local e = NewEnvironment(false)
+		e.settings.usePawnUpgradeCheck = true
 		local isWeapon = case[2] ~= "INVTYPE_FEET"
 		local slot
 		if case[2] == "INVTYPE_FEET" then
@@ -2658,6 +2660,36 @@ tests["retail does not sell on Pawn's silence where Pawn declined to judge"] = f
 		local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
 		assert(reason == case[5], case[1] .. ": " .. tostring(reason) .. (isWeapon and " (weapon)" or ""))
 		assert(sell == (case[5] == SELL), case[1] .. ": sell=" .. tostring(sell))
+	end
+end
+
+tests["retail sells on Pawn's verdict only when the player turned that on"] = function()
+	local KEEP, SELL = "within safety margin (ilvl 95 > 90)", "within safety margin, not a Pawn upgrade"
+	-- The shipped default, a profile with no saved value, off and on.
+	for _, case in ipairs({ { "default", nil, KEEP }, { "unset", "unset", KEEP }, { "off", false, KEEP }, { "on", true, SELL } }) do
+		local e = NewEnvironment(false)
+		if case[2] == "unset" then
+			e.settings.usePawnUpgradeCheck = nil
+		elseif case[2] ~= nil then
+			e.settings.usePawnUpgradeCheck = case[2]
+		end
+		local slot = PutItemOf(e, 1, 1, 4, 1, 300, 2) -- cloth boots for a mage
+		slot.bound = true
+		e.items["item:1"].equipSlot, e.items["item:1"].level = "INVTYPE_FEET", 95
+		e.ItemLocation.CreateFromEquipmentSlot = function() return { IsValid = function() return false end } end
+		e.PawnIsInitialized = true
+		e.PawnGetVisibleScaleCount = function() return 1 end
+		e.PawnGetItemData = function(link) return { Link = link, InvType = "INVTYPE_FEET", Rarity = 2 } end
+		e.PawnIsItemAnUpgrade = function() return nil end
+		e.PawnCommon = { Scales = { Main = {} } }
+		e.PawnIsScaleVisible = function(scaleName) return scaleName == "Main" end
+		for _, snapshot in ipairs({ false, true }) do
+			if snapshot then e.jj.ItemEngine.RefreshSessionSettings() end
+			local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+			local where = case[1] .. (snapshot and " (merchant snapshot)" or "")
+			assert(reason == case[3], where .. ": " .. tostring(reason))
+			assert(sell == (case[3] == SELL), where .. ": sell=" .. tostring(sell))
+		end
 	end
 end
 
@@ -2799,11 +2831,16 @@ tests["only a decision that rested on an auction value can have a missing or old
 		engine.RefreshSessionSettings()
 		stale, sell, reason = Stale(1)
 		assert(stale == nil and sell and reason == "manual sell override", reason)
-		-- No price source installed: the same sale, and nothing to update.
+		-- No price source installed: nobody looked, so the stack is kept, with nothing to
+		-- update. Soulbound items and greys never needed a price.
 		e.Auctionator = nil
 		e.jj.MarketEngine.ClearCache()
 		stale, sell, reason = Stale(2)
-		assert(stale == nil and sell and reason == "no AH value, safe to sell", reason)
+		assert(stale == nil and not sell and reason == "no price source, auction value unknown", reason)
+		stale, sell, reason = Stale(5)
+		assert(stale == nil and sell and reason == "soulbound item - auction value irrelevant", reason)
+		stale, sell, reason = Stale(6)
+		assert(stale == nil and sell and reason == "grey item, safe to sell", reason)
 	end
 end
 
@@ -2903,11 +2940,12 @@ tests["a merchant visit prints one line counting sales made on missing or old AH
 		notes = ValueNotes(fresh)
 		assert(#notes == 1 and notes[1]:find(" 20 item(s) had ", 1, true), notes[1])
 
-		-- No price source installed: the unpriced stacks sell as before and nothing is said.
+		-- No price source installed: nobody looked, so the unpriced stacks stay. The
+		-- soulbound stack and the grey sell as ever, and nothing is said.
 		local bare = NewEnvironment(forever)
 		StockForMerchant(bare)
 		bare.Auctionator = nil
-		assert(VisitMerchant(bare) == "601,602,603,604,605,606")
+		assert(VisitMerchant(bare) == "605,606")
 		assert(#ValueNotes(bare) == 0)
 	end
 end
@@ -3596,7 +3634,7 @@ tests["a price source that keeps gear only leaves no other kind of item missing"
 	assert(State(e, "item:1") == "missing" and State(e, PLAIN_LINK) == "missing")
 end
 
-tests["with the gear scan as the only price source an unpriced trade good sells without the update note"] = function()
+tests["with the gear scan as the only price source an unpriced trade good is kept, without the update note"] = function()
 	local e, tip = TooltipEnvironment(true)
 	OnForeverRealm(e)
 	AddItemKinds(e)
@@ -3610,10 +3648,11 @@ tests["with the gear scan as the only price source an unpriced trade good sells 
 	end
 	-- Next to a source that prices trade goods, the unpriced stack carries the note.
 	assert(Line(1) == SellLine("sell (no AH value, update AH values)"), Line(1))
+	-- OneForAll prices weapons and armor only: alone, nobody looked at the stack.
 	e.Auctionator = nil
 	e.jj.MarketEngine.ClearCache()
-	assert(Line(1) == SellLine("sell (no AH value)"), Line(1))
-	assert(VisitMerchant(e) == "601")
+	assert(Line(1) == KeepLine("keep (no price source)"), Line(1))
+	assert(VisitMerchant(e) == "")
 	assert(#ValueNotes(e) == 0)
 end
 

@@ -12,7 +12,7 @@ JustJunk sells an item only when it can confidently classify it as not worth kee
 - **essential** - Hearthstone, Soul Shards, profession tools, fishing poles, class reagents, keys, bags, items that start a quest, and non-grey items a vendor won't buy. These are never sold or destroyed by any feature, including Make Room and cleanup
 - a collectible or special item - toys, mounts, pets, currency, housing decor, quest items, items an active quest asks you to collect, unknown recipes, equipment-set pieces, manual keeps, soulbound crafting materials, materials your own professions craft with, and (for enchanters still leveling) greens to disenchant
 
-When in doubt, it keeps: if there's no price data for an item, or its type can't be classified, it stays in your bags. Grey/Poor items are the one exception - they're treated as junk and sold by default (toggle it off any time).
+When in doubt, it keeps: if no price addon is there to value an item, or its type can't be classified, it stays in your bags. A consumable or trade good that your price addon has no price for is a different case: the addon looked and found nothing, so it is sold as having no auction value. Grey/Poor items are the one exception - they're treated as junk and sold by default (toggle it off any time).
 
 ## Features
 
@@ -40,7 +40,7 @@ When in doubt, it keeps: if there's no price data for an item, or its type can't
 - Looks up auction value before selling and keeps anything worth meaningfully more on the AH
 - Auction Logistics: counts the trip to the auction house (or mailing to an AH alt, with postage), posting time, and relisting unsold items, valued at what your play time is worth. Learns how many items you post per trip so the trip cost is shared fairly
 - Configurable price-source order, with a no-data cache to avoid repeated lookups
-- Falls through to safe grey-item handling when no price data is available
+- With no price addon for an item, consumables and trade goods are kept ("JustJunk keep (no price source)") and greys still sell
 
 ### Item-Level-Aware Gear Evaluation
 
@@ -143,13 +143,13 @@ JustJunk reads auction-price data from whichever of these you have installed, to
 
 The first fresh price in that order is used: a price more than 7 days old gives way to a newer one further down. If every price is old, the first one is used. **Selling Rules > Preferred Pricing Source** moves one addon to the front.
 
-None are required, but installing at least one is recommended: without price data, JustJunk keeps every non-grey item (it won't sell what it can't value) and only sells grey junk. Oribos Exchange is the lowest-effort way to get full price-aware selling, and serves as a reliable fallback behind TSM/Auctionator.
+None are required, but installing at least one is recommended: without a price addon, JustJunk keeps consumables, trade goods and most other non-grey items (it won't sell what it can't value). It still sells grey junk, soulbound items its rules clear, and common or unusable gear. Oribos Exchange is the lowest-effort way to get full price-aware selling, and serves as a reliable fallback behind TSM/Auctionator.
 
 Armor of a type your class can never wear (for example cloth or mail on a rogue) is sold whatever its item level, since it can never be an upgrade. This needs no add-on. Soulbound off-type pieces you can't use, sell, or pass to an alt are cleared out; valuable bind-on-equip pieces above your keep-above threshold are still kept for the auction house.
 
 Items an active quest needs are kept until the quest leaves your log, read from the game's own quest log. **[Questie](https://www.curseforge.com/wow/addons/questie)**'s quest database (QuestieDB) makes this exact when installed: it matches collect objectives by item ID, and also keeps items a quest still needs that aren't listed objectives (such as trade goods you hand in), the item a quest started from, and containers that hold any of these.
 
-**[Pawn](https://www.curseforge.com/wow/addons/pawn)** adds a further gear check. When Pawn is installed with an active stat scale, gear that sits inside the item-level safety margin is also sold if Pawn says it is not a stat upgrade for anything you have equipped, even when it carries a higher item level. Trinkets and artifacts are always kept, since their effects can't be judged by stats alone. Without Pawn, that near-item-level gear is kept as before, and gear worth more than your keep-above threshold on the auction house stays protected either way.
+**[Pawn](https://www.curseforge.com/wow/addons/pawn)** can add a further gear check on Retail. It is off by default: turn it on under **Selling Rules > Gear > Sell Non-upgrades (Pawn)**. With it on and Pawn installed with an active stat scale, gear that sits inside the item-level safety margin is also sold if Pawn says it is not a stat upgrade for anything you have equipped, even when it carries a higher item level. Trinkets and artifacts are always kept, since their effects can't be judged by stats alone. Without Pawn, or with the setting off, that near-item-level gear is kept, and gear worth more than your keep-above threshold on the auction house stays protected either way.
 
 With **JustGear** scoring your gear on Retail (its default), JustJunk follows JustGear's verdict instead of the item-level margin and Pawn: gear JustGear calls an upgrade or your call is kept, and gear it rates no upgrade is sold (a tradeable piece with no auction price, or worth more than your keep-above threshold, is still kept). When JustGear has no opinion, or Pawn is chosen in JustGear, the rules above decide.
 

@@ -99,6 +99,13 @@ answered and still has no price. Greys, bound items, items another source prices
 that read only the price (Make Room, loot priority) get 0, as for any unpriced item. Not checked
 in game.
 
+The stack sale `no AH value, safe to sell` also needs a source that looked:
+`MarketEngine.HasSourceFor(itemLink)` is true when an installed source prices this kind of item
+(any source, or a `gearOnly` one for weapons and armor). When it is false the stack is kept with
+the reason `no price source, auction value unknown` and price source `"no_data"`;
+`GetValueState` gives `nil` there, so the `update AH values` note stays away. The two unpriced
+gear sales, greys and bound items do not ask. Not checked in game.
+
 `JustJunk.MarketEngine.GetValueState(itemLink, preferredSource)` returns how far that price can be
 trusted, then why:
 
@@ -267,7 +274,7 @@ Only the tooltip line uses it; sell and keep decisions never do. See
 
 `PawnSaysNotAnUpgrade` in [ItemEngine.lua](../ItemEngine.lua) reads Pawn's own globals
 (`PawnIsInitialized`, `PawnGetItemData`, `PawnIsItemAnUpgrade`, `PawnGetVisibleScaleCount`)
-through `rawget` and `pcall`, behind the `merchant.usePawnUpgradeCheck` setting. Any missing
+through `rawget` and `pcall`, behind the `merchant.usePawnUpgradeCheck` setting (off by default; an unset value reads as off). Any missing
 function or failed call means "no opinion" and the item is kept.
 
 `PawnIsItemAnUpgrade` returning no upgrade table sells only where Pawn compared the item.

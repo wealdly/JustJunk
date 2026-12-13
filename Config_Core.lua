@@ -259,7 +259,7 @@ local function ShowStatus()
 		local available = JustJunk.ItemEngine and JustJunk.ItemEngine.GetGearScoring()
 		print("  Gear scoring: " .. (available and "class/role stats" or "unavailable: needs JustGear (non-grey gear kept)"))
 	elseif rawget(_G, "PawnIsInitialized") then
-		local on = JustJunk.ConfigModule.Get("merchant", "usePawnUpgradeCheck") ~= false
+		local on = JustJunk.ConfigModule.Get("merchant", "usePawnUpgradeCheck") == true
 		print("  Pawn: detected (sell non-upgrades " .. OnOff(on) .. ")")
 	else
 		print("  Pawn: not detected")

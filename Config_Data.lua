@@ -38,7 +38,7 @@ JustJunk.ConfigData.CATEGORY_CONFIGS = {
 			thresholdKey = "consumableKeepAbove",
 			perStack = true,
 			desc = "Sell low-value consumables and related items.",
-			thresholdDesc = "Keep consumables whose stack AH profit, after the AH cut, vendor price and Auction Logistics costs, is above this. Unpriced consumables are sold.",
+			thresholdDesc = "Keep consumables whose stack AH profit, after the AH cut, vendor price and Auction Logistics costs, is above this. Consumables your price addon has no price for are sold; with no price addon for them, they are kept.",
 		},
 		{
 			key = "TradeGoods",
@@ -48,7 +48,7 @@ JustJunk.ConfigData.CATEGORY_CONFIGS = {
 			thresholdKey = "tradeGoodKeepAbove",
 			perStack = true,
 			desc = "Sell low-value trade goods and reagents.",
-			thresholdDesc = "Keep trade goods whose AH profit, after the AH cut, vendor price and Auction Logistics costs, is above this. Materials you can gather or craft count as a full stack (they build back up); others count only the units you carry. Unpriced trade goods are sold.",
+			thresholdDesc = "Keep trade goods whose AH profit, after the AH cut, vendor price and Auction Logistics costs, is above this. Materials you can gather or craft count as a full stack (they build back up); others count only the units you carry. Trade goods your price addon has no price for are sold; with no price addon for them, they are kept.",
 		},
 		{
 			key = "Recipes",
@@ -97,8 +97,9 @@ JustJunk.ConfigData.defaults = {
 
 			-- When Pawn is installed and has an active scale, sell gear inside the
 			-- safety margin that Pawn says is not an upgrade for anything equipped.
-			-- Only takes effect with Pawn present; no effect otherwise.
-			usePawnUpgradeCheck = true,
+			-- Only takes effect with Pawn present; no effect otherwise. Off unless the
+			-- player turns it on: it sells gear at or above the equipped item level.
+			usePawnUpgradeCheck = false,
 
 			-- Keep any item assigned to a saved equipment set. Turn off when sets
 			-- are situational swaps rather than gear that must be held back.

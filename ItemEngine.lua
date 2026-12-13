@@ -1125,7 +1125,7 @@ local function PawnSaysNotAnUpgrade(itemData)
 	if usePawn == nil then
 		usePawn = JustJunk.ConfigModule.Get("merchant", "usePawnUpgradeCheck")
 	end
-	if usePawn == false then return false end
+	if usePawn ~= true then return false end
 
 	if not rawget(_G, "PawnIsInitialized") then return false end
 	local getItemData = rawget(_G, "PawnGetItemData")
@@ -1370,6 +1370,11 @@ local function CheckAuctionValue(itemData, keepAbove, valuePerSlot)
 		if source == "pending" then
 			return false, "AH value loading", source
 		end
+		-- A stack is sold for having no auction value only when a price source looked
+		-- and found none. With no source that prices it, nobody looked: kept.
+		if valuePerSlot and not JustJunk.MarketEngine.HasSourceFor(itemData.itemLink) then
+			return false, "no price source, auction value unknown", source or "no_data"
+		end
 		return true, unpricedSale, source or "no_data"
 	end
 
@@ -1427,7 +1432,7 @@ local function BuildSessionSettings()
 	local settings = {
 		preferredPricingSource = GetMerchantSetting("preferredPricingSource", "auto"),
 		sellGreyJunk = GetMerchantSetting("sellGreyJunk", true),
-		usePawnUpgradeCheck = GetMerchantSetting("usePawnUpgradeCheck", true),
+		usePawnUpgradeCheck = GetMerchantSetting("usePawnUpgradeCheck", false),
 		protectEquipmentSets = GetMerchantSetting("protectEquipmentSets", true),
 		keepGreensForDisenchanting = GetMerchantSetting("keepGreensForDisenchanting", true),
 		keepCraftingMaterials = GetMerchantSetting("keepCraftingMaterials", true),

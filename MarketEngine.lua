@@ -919,6 +919,18 @@ function JustJunk.MarketEngine.GetSourceStatus()
 	return status
 end
 
+-- Whether an installed price source prices this kind of item. With none, "no price"
+-- means nobody looked, which is not "no auction value".
+function JustJunk.MarketEngine.HasSourceFor(itemLink)
+	for _, sourceID in ipairs(SORTED_SOURCE_IDS) do
+		if JustJunk.MarketEngine.IsSourceAvailable(sourceID) then
+			local config = PRICING_SOURCES[sourceID]
+			if not config.gearOnly or IsGear(itemLink) then return true end
+		end
+	end
+	return false
+end
+
 function JustJunk.MarketEngine.GetPrice(itemLink, preferredSource)
 	if not itemLink then return 0, "no_link" end
 

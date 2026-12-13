@@ -126,12 +126,12 @@ local function CreateGearOptions(config)
 	args.usePawnUpgradeCheck = {
 		type = "toggle",
 		name = "Sell Non-upgrades (Pawn)",
-		desc = "When Pawn is installed with an active scale, also sell gear inside the item-level safety margin that Pawn says is not an upgrade for anything you have equipped, even at a higher item level. Gear worth more than your keep-above threshold on the auction house is still protected. Has no effect without Pawn. (Armor of a type your class can't use is sold regardless of this setting.)",
+		desc = "When Pawn is installed with an active scale, also sell gear inside the item-level safety margin that Pawn says is not an upgrade for anything you have equipped, even at a higher item level. Gear worth more than your keep-above threshold on the auction house is still protected. Off by default. Has no effect without Pawn. (Armor of a type your class can't use is sold regardless of this setting.)",
 		width = "full",
 		order = 5,
 		hidden = JustJunk.IS_FOREVER,
 		disabled = function() return not rawget(_G, "PawnIsInitialized") end,
-		get = function() return Get("merchant", "usePawnUpgradeCheck") ~= false end,
+		get = function() return Get("merchant", "usePawnUpgradeCheck") == true end,
 		set = Set("merchant", "usePawnUpgradeCheck"),
 	}
 	args.foreverScoring = {
