@@ -123,6 +123,9 @@ local NOT_YOUR_CALL = {
 	["profession tool protected"] = true,
 	["off-role primary stats not evaluated"] = true,
 	["no hand free for this off-hand item"] = true,
+	-- Worded this way by scorers from before gear scoring moved to JustGear.
+	["off-hand requires a different main hand"] = true,
+	["item requirements not met"] = true,
 	["no verdict"] = true,
 }
 

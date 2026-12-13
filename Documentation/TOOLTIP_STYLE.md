@@ -14,7 +14,8 @@ because JustJunk runs without JustGear. Not yet checked in game: see the end of 
 - **Verdict** first, in lower case: `sell` or `keep`. One reason at most, in brackets, 2-4 words.
 - At most one line per item, no icon, no spacer, no auction value. Added with
   `AddLine(..., true)` so a long profession name wraps instead of widening the tooltip. The text
-  after the tag never goes past 40 characters (`TooltipStyle.Fit`).
+  after the tag aims for 40 characters (`TooltipStyle.Fit`): the first qualifier always stays, a
+  later one only while the text still fits, and wrapping catches the rest.
 
 ## Palette
 

@@ -30,6 +30,11 @@ local pendingLootReplacement = nil
 local lootGeneration = 0
 local lootWindowOpen = false
 local lootSkipMessagePrinted = false
+-- GetTime() of the last LOOT_CLOSED and the last bags-full error. Both are compared with the
+-- current frame's time only, so the result does not depend on which addon's frame saw the error
+-- first.
+local lootClosedAt = nil
+local bagsFullErrorAt = nil
 local autoLootActive = false
 local REPLACE_LOOT_POPUP = "JUSTJUNK_REPLACE_LOOT"
 local MAKE_ROOM_POPUP = "JUSTJUNK_MAKE_ROOM"
@@ -486,7 +491,9 @@ local function FindPendingLootSlots()
 	return candidates
 end
 
-local function HandleFullBags(notify, retries)
+-- quietWhenFree: the check was not caused by a bags-full error (a stalled loot can be stuck for
+-- other reasons), so a free bag slot is nothing to report.
+local function HandleFullBags(notify, retries, quietWhenFree)
 	if pendingLootReplacement or pendingCleanup or not CanReplaceLoot()
 		or not (StaticPopup_Show and StaticPopupDialogs and GetLootSlotLink and GetLootSlotInfo
 			and LootSlot and DeleteCursorItem and C_Container.PickupContainerItem) then
@@ -498,7 +505,7 @@ local function HandleFullBags(notify, retries)
 		if (retries or 0) < 5 then
 			local generation = lootGeneration
 			JustJunk.Utils.ScheduleOnce("loot_state_retry", 0.1, function()
-				if lootGeneration == generation then HandleFullBags(notify, (retries or 0) + 1) end
+				if lootGeneration == generation then HandleFullBags(notify, (retries or 0) + 1, quietWhenFree) end
 			end)
 			return
 		end
@@ -546,7 +553,8 @@ local function HandleFullBags(notify, retries)
 		end
 	end
 	if not junk then
-		if notify and not lootSkipMessagePrinted then
+		if notify and not lootSkipMessagePrinted
+			and not (quietWhenFree and skipReason == JustJunk.ItemEngine.FREE_SLOT_REASON) then
 			JustJunk.Utils.Print("Make Room: " .. skipReason .. ". No items were destroyed.")
 			lootSkipMessagePrinted = true
 		end
@@ -574,16 +582,18 @@ local function HandleFullBags(notify, retries)
 	end
 end
 
-local function ScheduleLootReplacementCheck(delay, notify)
+local function ScheduleLootReplacementCheck(delay, notify, quietWhenFree)
 	local generation = lootGeneration
 	JustJunk.Utils.ScheduleOnce(notify and "loot_bags_full" or "loot_window_check", delay, function()
-		if lootGeneration == generation then HandleFullBags(notify) end
+		if lootGeneration == generation then HandleFullBags(notify, nil, quietWhenFree) end
 	end)
 end
 
 function JustJunk.OnLootStalled()
 	if not GetNumLootItems or GetNumLootItems() == 0 then return end
-	ScheduleLootReplacementCheck(0, true)
+	-- A stall is also reported for a loot that made no progress with bag space to spare. Only
+	-- a bags-full error in this same frame makes a free slot worth a chat line.
+	ScheduleLootReplacementCheck(0, true, bagsFullErrorAt ~= GetTime())
 end
 
 function JustJunk.SetAutoLootActive(active)
@@ -776,7 +786,14 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
 			or (ERR_LOOT_BAG_FULL and message == ERR_LOOT_BAG_FULL)
 			or (ERR_LOOT_NO_SPACE and message == ERR_LOOT_NO_SPACE)
 			or message == "Inventory is full." then
-			ScheduleLootReplacementCheck(0, true)
+			local now = GetTime()
+			bagsFullErrorAt = now
+			-- A loot closed in this frame was closed over this error by a handler that ran
+			-- first. Had this one run first, that close would have cancelled its check, so
+			-- none is scheduled: the no-loot Make Room prompt is not for a loot just put away.
+			if lootClosedAt ~= now then
+				ScheduleLootReplacementCheck(0, true)
+			end
 		end
 		return
 	elseif event == "BAG_UPDATE_DELAYED" then
@@ -789,6 +806,7 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
 		end
 		lootWindowOpen = false
 		autoLootActive = false
+		lootClosedAt = GetTime()
 		CancelPendingLootReplacement()
 		CheckProactiveCleanup()
 		return

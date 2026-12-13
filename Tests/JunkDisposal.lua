@@ -2454,6 +2454,231 @@ tests["tools your recipes require are learned from the profession window and kep
 	assert(e.settings.craftTools["Player-1"][185]["Anvil"] == nil, "a required station is not an item")
 end
 
+-- JustLoot's frame handles the event before JustJunk's: the other dispatch order.
+local function FireJustLootFirst(e, justLoot, event, ...)
+	justLoot.scripts.OnEvent(justLoot, event, ...)
+	for _, frame in ipairs(e.frames) do
+		if frame ~= justLoot and frame.events[event] then frame.scripts.OnEvent(frame, event, ...) end
+	end
+end
+
+local function MakeRoomMessages(e)
+	local found = {}
+	for _, message in ipairs(e.messages) do
+		if tostring(message):find("Make Room", 1, true) then found[#found + 1] = message end
+	end
+	return found
+end
+
+tests["a hidden loot closed by full bags offers nothing, whichever addon sees the error first"] = function()
+	for _, order in ipairs({ "JustJunk first", "JustLoot first" }) do
+		local e = NewEnvironment()
+		e.Put(0, 1, 1, 1)
+		e.sizes[0] = 2
+		e.AddLoot(2, 100)
+		e.settings.replaceJunkWhenFull = true
+		local justLoot = LoadJustLoot(e)
+		e.Fire("LOOT_READY")
+		assert(not e.lootFrameEvents.LOOT_OPENED, order .. ": the loot is hidden")
+		e.Fire("LOOT_OPENED")
+		e.Put(0, 2, 3, 1) -- the last slot fills while the loot is being taken
+		if order == "JustLoot first" then
+			FireJustLootFirst(e, justLoot, "UI_ERROR_MESSAGE", 1, e.ERR_INV_FULL)
+		else
+			e.Fire("UI_ERROR_MESSAGE", 1, e.ERR_INV_FULL)
+		end
+		assert(e.closedLoot == 1, order .. ": the hidden loot closed")
+		e.Tick()
+		for _ = 1, 6 do e.Tick(0.1) end
+		assert(not e.popup, order .. ": no destroy prompt for a loot that is already closed")
+		assert(#MakeRoomMessages(e) == 0, order .. ": " .. tostring(MakeRoomMessages(e)[1]))
+		assert(e.deleted == 0, order)
+	end
+end
+
+tests["a bags-full error with no loot open still offers to make room after an earlier loot closed"] = function()
+	local e = NewEnvironment()
+	e.Put(0, 1, 1, 1)
+	e.settings.replaceJunkWhenFull = true
+	e.Fire("LOOT_OPENED")
+	e.Fire("LOOT_CLOSED")
+	e.now = e.now + 1
+	e.Fire("UI_ERROR_MESSAGE", 1, e.ERR_INV_FULL)
+	e.Tick()
+	for _ = 1, 6 do e.Tick(0.1) end
+	assert(e.popup and e.popup.data.noLoot and e.deleted == 0)
+end
+
+tests["a stalled loot with free bag space says nothing; a bags-full error still explains itself"] = function()
+	local function Env()
+		local e = NewEnvironment()
+		e.Put(0, 1, 1, 1)
+		e.sizes[0] = 2 -- one general slot is free
+		e.AddLoot(2, 100)
+		e.settings.replaceJunkWhenFull = true
+		return e
+	end
+	local function Settle(e)
+		e.Tick()
+		for _ = 1, 6 do e.Tick(0.1) end
+		assert(not e.popup and e.deleted == 0)
+		return #MakeRoomMessages(e)
+	end
+
+	-- JustLoot's no-progress timeout with its window showing: the loot stays open.
+	local e = Env()
+	local justLoot = LoadJustLoot(e)
+	e.lootFrameVisible = true
+	e.Fire("LOOT_OPENED")
+	justLoot.scripts.OnUpdate(justLoot, 0.6)
+	assert(not justLoot.scripts.OnUpdate and not e.closedLoot, "stalled with the loot left open")
+	assert(Settle(e) == 0, "timeout stall: " .. tostring(MakeRoomMessages(e)[1]))
+
+	e = Env()
+	e.jj.OnLootStalled()
+	assert(Settle(e) == 0, "stall handoff alone: " .. tostring(MakeRoomMessages(e)[1]))
+
+	e = Env()
+	e.Fire("UI_ERROR_MESSAGE", 1, e.ERR_INV_FULL)
+	assert(Settle(e) == 1 and MakeRoomMessages(e)[1]:find("already free", 1, true), "a real error explains itself")
+
+	-- The error and the handoff it causes arrive in one frame, in either order.
+	e = Env()
+	e.Fire("UI_ERROR_MESSAGE", 1, e.ERR_INV_FULL)
+	e.jj.OnLootStalled()
+	assert(Settle(e) == 1, "error, then the stall handoff")
+
+	e = Env()
+	e.jj.OnLootStalled()
+	e.Fire("UI_ERROR_MESSAGE", 1, e.ERR_INV_FULL)
+	assert(Settle(e) == 1, "the stall handoff, then the error")
+end
+
+tests["bag markers repaint when combat ends while a gear scorer is loaded"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local name = forever and "forever" or "retail"
+		local e = NewEnvironment(forever)
+		local repaints = 0
+		e.jj.BagMarkers = { UpdateAll = function() repaints = repaints + 1 end }
+		e.jj.ItemEngine.Initialize()
+		e.Fire("PLAYER_REGEN_ENABLED")
+		assert(repaints == 0, name .. ": nothing scored gear, so nothing changed")
+		e.JustGear = { GearScoring = { version = 1, EvaluateItem = function() end } }
+		e.Fire("PLAYER_REGEN_ENABLED")
+		assert(repaints == 1, name .. ": markers repainted after combat")
+	end
+end
+
+tests["retail keeps gear while JustGear defers scoring for combat, then follows its verdict"] = function()
+	local e = NewEnvironment(false)
+	local slot = PutItemOf(e, 1, 1, 4, 1, 300, 2) -- cloth boots for a mage
+	slot.bound = true
+	e.items["item:1"].equipSlot, e.items["item:1"].level = "INVTYPE_FEET", 10
+	e.JustGear = RetailJustGear(function()
+		if e.combat then
+			return { status = "unknown", reason = "scoring deferred during combat", noOpinion = true }
+		end
+		return { status = "upgrade", isUpgrade = true }
+	end, "justgear")
+	e.combat = true
+	local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+	assert(not sell and reason == "upgrade score unknown, keeping: scoring deferred during combat", tostring(reason))
+	e.jj.ItemEngine.ResetSellSession()
+	assert(not e.jj.ItemEngine.SellNextItem(), "nothing is sold on a verdict combat deferred")
+	e.combat = false
+	sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+	assert(not sell and reason == "gear-score upgrade", tostring(reason))
+end
+
+tests["retail does not sell on Pawn's silence where Pawn declined to judge"] = function()
+	local ONE_HAND, TWO_HAND = "INVTYPE_WEAPON", "INVTYPE_2HWEAPON"
+	local KEEP, SELL = "within safety margin (ilvl 95 > 90)", "within safety margin, not a Pawn upgrade"
+	for _, case in ipairs({
+		-- name, item slot type, worn main hand (nil: none), setup, expected reason
+		{ "armor Pawn judged", "INVTYPE_FEET", nil, nil, SELL },
+		{ "one-hander while a one-hander is worn", ONE_HAND, ONE_HAND, nil, SELL },
+		{ "two-hander while a two-hander is worn", TWO_HAND, TWO_HAND, nil, SELL },
+		{ "weapon with nothing worn", ONE_HAND, nil, nil, SELL },
+		{ "one-hander while a two-hander is worn", ONE_HAND, TWO_HAND, nil, KEEP },
+		{ "off-hand while a two-hander is worn", "INVTYPE_HOLDABLE", TWO_HAND, nil, KEEP },
+		{ "two-hander while a one-hander is worn", TWO_HAND, ONE_HAND, nil, KEEP },
+		{ "handedness switch that JustPawn has Pawn judge", ONE_HAND, TWO_HAND,
+			function(e) e.JustPawn = { HandednessCase = function() return true end } end, SELL },
+		{ "upgrade tracking on", "INVTYPE_FEET", nil,
+			function(e) e.PawnOptions = { UpgradeTracking = true } end, KEEP },
+		{ "a scale hiding one-hand upgrades", ONE_HAND, nil,
+			function(e) e.PawnCommon.Scales.Main.DoNotShow1HUpgrades = true end, KEEP },
+		{ "a scale hiding two-hand upgrades", TWO_HAND, nil,
+			function(e) e.PawnCommon.Scales.Main.DoNotShow2HUpgrades = true end, KEEP },
+		{ "a scale hiding the other hand's upgrades", ONE_HAND, nil,
+			function(e) e.PawnCommon.Scales.Main.DoNotShow2HUpgrades = true end, SELL },
+		{ "armor while Pawn has no data yet for the worn piece", "INVTYPE_FEET", nil,
+			function(e)
+				e.equipped = { [8] = "item:901" }
+				local getData = e.PawnGetItemData
+				e.PawnGetItemData = function(link) if link ~= "item:901" then return getData(link) end end
+			end, KEEP },
+		{ "a scale that is not shown hiding one-hand upgrades", ONE_HAND, nil,
+			function(e) e.PawnCommon.Scales.Other = { DoNotShow1HUpgrades = true } end, SELL },
+	}) do
+		local e = NewEnvironment(false)
+		local isWeapon = case[2] ~= "INVTYPE_FEET"
+		local slot
+		if case[2] == "INVTYPE_FEET" then
+			slot = PutItemOf(e, 1, 1, 4, 1, 300, 2)  -- cloth boots for a mage
+		elseif case[2] == "INVTYPE_HOLDABLE" then
+			slot = PutItemOf(e, 1, 1, 4, 0, 300, 2)  -- held in off-hand
+		elseif case[2] == TWO_HAND then
+			slot = PutItemOf(e, 1, 1, 2, 10, 300, 2) -- staff
+		else
+			slot = PutItemOf(e, 1, 1, 2, 15, 300, 2) -- dagger
+		end
+		slot.bound = true
+		e.items["item:1"].equipSlot, e.items["item:1"].level = case[2], 95
+		-- No readable item level on the worn weapon: the average (100) is the reference.
+		e.ItemLocation.CreateFromEquipmentSlot = function() return { IsValid = function() return false end } end
+		local invTypes = { ["item:1"] = case[2], ["item:900"] = case[3] }
+		if case[3] then e.equipped = { [16] = "item:900" } end
+		e.PawnIsInitialized = true
+		e.PawnGetVisibleScaleCount = function() return 1 end
+		e.PawnGetItemData = function(link) return { Link = link, InvType = invTypes[link], Rarity = 2 } end
+		e.PawnIsItemAnUpgrade = function() return nil end
+		e.PawnCommon = { Scales = { Main = {} } }
+		e.PawnIsScaleVisible = function(scaleName) return scaleName == "Main" end
+		if case[4] then case[4](e) end
+		local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+		assert(reason == case[5], case[1] .. ": " .. tostring(reason) .. (isWeapon and " (weapon)" or ""))
+		assert(sell == (case[5] == SELL), case[1] .. ": sell=" .. tostring(sell))
+	end
+end
+
+tests["reasons from scorers that predate the JustGear split are not the player's call"] = function()
+	local e = NewEnvironment(true)
+	LoadRealConfig(e)
+	e.Load("TooltipStyle")
+	e.Load("ItemControls")
+	local short = e.jj.ItemControls.ShortReason
+	for _, reason in ipairs({ "item requirements not met", "off-hand requires a different main hand" }) do
+		local got = short("upgrade score unknown, keeping: " .. reason)
+		assert(got == nil, reason .. " -> " .. tostring(got))
+	end
+	assert(short("upgrade score unknown, keeping: item effects not evaluated") == "your call")
+end
+
+tests["forever judges the old off-hand reason by item level like its current wording"] = function()
+	for _, reason in ipairs({ "no hand free for this off-hand item", "off-hand requires a different main hand" }) do
+		local e = NewEnvironment(true)
+		local slot = PutItemOf(e, 1, 1, 4, 0, 300, 2) -- held in off-hand
+		slot.bound = true
+		e.items["item:1"].equipSlot, e.items["item:1"].level = "INVTYPE_HOLDABLE", 10
+		e.JustQuest = { GearScoring = { version = 1, EvaluateItem = function()
+			return { status = "unknown", reason = reason }
+		end } }
+		local sell, got = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+		assert(sell and got == reason .. "; below safety threshold (ilvl 10 <= 90)", reason .. ": " .. tostring(got))
+	end
+end
+
 tests["bindings manifest remains readable without registering shortcuts"] = function()
 	local file = assert(io.open("Bindings.xml", "r"))
 	local xml = file:read("*a")

@@ -22,12 +22,12 @@ than a false keep.
 | `EvaluateItem` errors, or returns a non-table | Keeps; debug line under the `Item` category |
 | `status == "upgrade"` | Keeps (reason mentions `requirementsNotMet` when set) |
 | `status == "not_upgrade"` and `isUpgrade == false` | Sellable as a confirmed non-upgrade |
-| `reason` is `"off-role primary stats not evaluated"` or `"no hand free for this off-hand item"` (`SCORER_FALLBACK_REASONS`) | Falls back to the item-level margin; sellable only when that says below margin |
-| Any other result (for example `status == "unknown"`) | Keeps |
+| `reason` is `"off-role primary stats not evaluated"`, `"no hand free for this off-hand item"` or `"off-hand requires a different main hand"` (`SCORER_FALLBACK_REASONS`) | Falls back to the item-level margin; sellable only when that says below margin |
+| Any other result (for example `status == "unknown"`, which includes combat) | Keeps |
 
-The two fallback reasons are exact strings JustGear returns from `Services/GearScoring.lua`. If
-JustGear rewords them, JustJunk silently stops using the item-level fallback for those items
-(they are kept, never sold).
+The first two fallback reasons are exact strings JustGear returns from `Services/GearScoring.lua`;
+the third is the off-hand case as an older JustQuest scorer worded it. If JustGear rewords them,
+JustJunk silently stops using the item-level fallback for those items (they are kept, never sold).
 
 Gear the class can never use (class masks, a red "Classes:" tooltip line) is sellable before the
 scorer is asked and does not depend on it. Gear whose weapon or armor proficiency is not known yet
@@ -53,7 +53,8 @@ Class rules (gear the class can never use, wrong armor type) decide first. Then
 
 | Result | JustJunk does |
 |---|---|
-| `EvaluateItem` errors, returns a non-table, or `noOpinion == true` (no weights for the specialization, a slot JustGear doesn't score, combat) | No verdict: the item-level rule decides (safety margin, then the Pawn check) |
+| `EvaluateItem` errors, returns a non-table, or `noOpinion == true` out of combat (no weights for the specialization, a slot JustGear doesn't score) | No verdict: the item-level rule decides (safety margin, then the Pawn check) |
+| `noOpinion == true` while `InCombatLockdown()` (JustGear scores nothing in combat) | Keeps (`"upgrade score unknown, keeping: scoring deferred during combat"`); markers are redone when combat ends |
 | `status == "upgrade"` | Keeps (`"gear-score upgrade"`, or `"... once you can use it"` with `requirementsNotMet`), whatever the item level |
 | `status == "not_upgrade"` and `isUpgrade == false` | Sellable as `"confirmed gear-score non-upgrade"`, within the item-level margin too |
 | Any other result (for example a trinket, an effect, data still loading) | Keeps (`"upgrade score unknown, keeping: <reason>"`) |
@@ -70,6 +71,9 @@ A sellable verdict still goes through `CheckAuctionValue`, so an unpriced tradea
 - `"JustQuest.GearScoringChanged"` (WoW Forever; older JustQuest installs)
 - `"JustPawn.ScoresChanged"` (both clients; JustPawn fires it when its item-level setting
   changes Pawn's scores)
+
+The scorer answers nothing during combat and fires no event when combat ends, so `ItemEngine`
+also repaints on `PLAYER_REGEN_ENABLED` while `GetGearScoring()` returns a scorer.
 
 JustGear does not fire `"JustGear.GearScoringChanged"` when a WoW Forever Pawn scale is picked,
 so markers refresh on the next bag update after that. Nor does it fire one when the Retail Gear
@@ -98,6 +102,17 @@ Only the tooltip line uses it; sell and keep decisions never do. See
 through `rawget` and `pcall`, behind the `merchant.usePawnUpgradeCheck` setting. Any missing
 function or failed call means "no opinion" and the item is kept.
 
+`PawnIsItemAnUpgrade` returning no upgrade table sells only where Pawn compared the item.
+`PawnDeclinedToJudge` mirrors the cases where it did not, and those are kept:
+
+- `PawnOptions.UpgradeTracking` is on (Pawn compares against its remembered best, not what is worn).
+- A scale that `PawnIsScaleVisible` shows has `DoNotShow1HUpgrades` (one-hand and off-hand items)
+  or `DoNotShow2HUpgrades` (two-handers) set. `PawnCommon.Scales` or `PawnIsScaleVisible` being
+  unreadable counts as declined for weapons.
+- A one-hander while the worn main weapon is two-handed, or the reverse, or any weapon next to a
+  worn artifact. Not when `_G.JustPawn.HandednessCase` is a function: JustPawn then makes Pawn
+  answer the handedness switch, so its silence is a verdict.
+
 ## Exposed: loot handoff (read by JustLoot)
 
 All live on `_G.JustJunk` ([Core.lua](../Core.lua), [ItemEngine.lua](../ItemEngine.lua)).
@@ -105,9 +120,14 @@ JustLoot checks `type(...) == "function"` before each call, so either addon work
 
 | Function | Contract |
 |---|---|
-| `JustJunk.OnLootStalled()` | JustLoot stopped auto-looting with items left (bags full or stuck). If loot is still open, JustJunk runs its Make Room check at once and may offer to replace junk. |
+| `JustJunk.OnLootStalled()` | JustLoot stopped auto-looting with items left (bags full or stuck). If loot is still open, JustJunk runs its Make Room check at once and may offer to replace junk. Without a bags-full error in the same frame, a free general bag slot ends the check with no chat line. |
 | `JustJunk.SetAutoLootActive(active)` | `true` while JustLoot is looting; Make Room and the proactive cleanup prompt wait until it is `false`. `LOOT_CLOSED` also clears it. |
 | `JustJunk.ItemEngine.GetLootPriority(itemLink, lootCount, isQuestItem, questID)` | Returns `isQuest` (boolean: the flag, a positive `questID`, a quest-class item or quest binding) and `value` in copper: the higher of vendor price and market price, times `lootCount`. Market price is only looked up for non-grey items with no binding, bind on equip or bind on use. |
+
+JustJunk also listens for the bags-full `UI_ERROR_MESSAGE` itself, and JustLoot closes a loot it
+hid when that error stops it. Either frame may get the error first: a loot closed in the same
+frame as the error (same `GetTime()`) schedules no check, so the no-loot Make Room prompt never
+follows a loot that was just closed.
 
 The offline handoff tests in `Tests/JunkDisposal.lua` load `..\JustLoot\JustLoot.lua`, so they
 follow JustLoot's working tree; see [DEV_TOOLING.md](DEV_TOOLING.md#tests).

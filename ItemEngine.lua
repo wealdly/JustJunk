@@ -1039,6 +1039,65 @@ end
 --     lower-score gear - exactly what we sell.
 --   * Trinkets and artifacts (Rarity 6) carry procs/on-use effects Pawn can't
 --     value, so a low stat score does not mean junk. They are never judged here.
+local PAWN_ONE_HANDED = {
+	INVTYPE_WEAPON = true, INVTYPE_WEAPONMAINHAND = true, INVTYPE_WEAPONOFFHAND = true,
+	INVTYPE_SHIELD = true, INVTYPE_HOLDABLE = true,
+}
+local PAWN_TWO_HANDED = "INVTYPE_2HWEAPON"
+
+-- Pawn also returns no upgrade table when it never compared the item, which is no verdict:
+--   * upgrade tracking on: it compares against the best item it remembers for the slot,
+--     not the one worn;
+--   * a shown scale set to hide one-hand or two-hand upgrades skips those weapons;
+--   * a one-hander while a two-hander is worn, or the reverse, is skipped outright (as is any
+--     weapon next to a worn artifact). With JustPawn loaded Pawn's answer covers the switch,
+--     so its HandednessCase marks that silence as a verdict again.
+--   * a piece worn in the item's slot whose data Pawn has not loaded yet stops it early.
+-- Mirrors PawnIsItemAnUpgrade's own bail-outs; anything unreadable counts as declined.
+local function PawnDeclinedToJudge(item, getItemData)
+	local options = rawget(_G, "PawnOptions")
+	if type(options) == "table" and options.UpgradeTracking then return true end
+
+	local invType = item.InvType
+	-- No data yet for a piece worn in the item's slot: Pawn returns before comparing.
+	local slots = EQUIPMENT_SLOT_MAP[invType]
+	if type(slots) ~= "table" then slots = { slots } end
+	for _, slot in ipairs(slots) do
+		local link = GetInventoryItemLink("player", slot)
+		if link then
+			local okWorn, worn = pcall(getItemData, link)
+			if not okWorn or type(worn) ~= "table" then return true end
+		end
+	end
+	local oneHanded, twoHanded = PAWN_ONE_HANDED[invType] == true, invType == PAWN_TWO_HANDED
+	if not oneHanded and not twoHanded then return false end
+
+	local common = rawget(_G, "PawnCommon")
+	local isVisible = rawget(_G, "PawnIsScaleVisible")
+	if type(common) ~= "table" or type(common.Scales) ~= "table" or type(isVisible) ~= "function" then
+		return true
+	end
+	for scaleName, scale in pairs(common.Scales) do
+		if type(scale) == "table" and ((oneHanded and scale.DoNotShow1HUpgrades)
+			or (twoHanded and scale.DoNotShow2HUpgrades)) then
+			local okVisible, visible = pcall(isVisible, scaleName)
+			if not okVisible or visible then return true end
+		end
+	end
+
+	local justPawn = rawget(_G, "JustPawn")
+	if type(justPawn) == "table" and type(justPawn.HandednessCase) == "function" then return false end
+	local wornLink = GetInventoryItemLink("player", 16) or GetInventoryItemLink("player", 17) -- main hand, off hand
+	if not wornLink then return false end
+	local okWorn, worn = pcall(getItemData, wornLink)
+	if not okWorn then return true end
+	-- Pawn compares anyway when it has no data for the worn weapon.
+	if type(worn) ~= "table" then return false end
+	if worn.Rarity == 6 then return true end
+	if worn.InvType == PAWN_TWO_HANDED then return oneHanded end
+	return twoHanded
+end
+
 local function PawnSaysNotAnUpgrade(itemData)
 	if not itemData.itemLink then return false end
 
@@ -1073,7 +1132,8 @@ local function PawnSaysNotAnUpgrade(itemData)
 	end
 
 	local okUp, upgradeTable = pcall(isUpgrade, item)
-	return okUp and (upgradeTable == nil)
+	if not okUp or upgradeTable ~= nil then return false end
+	return not PawnDeclinedToJudge(item, getItemData)
 end
 
 -- Item level against what is equipped in the item's slot (or the average item
@@ -1118,6 +1178,8 @@ end
 local SCORER_FALLBACK_REASONS = {
 	["off-role primary stats not evaluated"] = true,
 	["no hand free for this off-hand item"] = true,
+	-- The same case as an older JustQuest scorer worded it.
+	["off-hand requires a different main hand"] = true,
 }
 
 -- Retail: JustGear's scorer, only while it is the one the player chose under JustGear's
@@ -1140,13 +1202,21 @@ end
 -- Retail: JustGear's verdict, or nil when it has none (an error, no result, or a
 -- noOpinion unknown such as no weights for the specialization) and item level decides.
 -- Every other unknown (an effect, a trinket, data still loading) is the player's call: kept.
+-- In combat JustGear answers noOpinion for every item, only because it scores nothing then:
+-- item level must not decide what JustGear will rate once combat ends, so that is kept too.
 local function RetailGearScoreVerdict(scoring, itemData)
 	local ok, result = pcall(scoring.EvaluateItem, itemData.itemLink)
 	if not ok then
 		JustJunk.Utils.Debug("Item", "Upgrade scoring failed: " .. tostring(result))
 		return nil
 	end
-	if type(result) ~= "table" or result.noOpinion then return nil end
+	if type(result) ~= "table" then return nil end
+	if result.noOpinion then
+		if InCombatLockdown() then
+			return false, "upgrade score unknown, keeping: scoring deferred during combat"
+		end
+		return nil
+	end
 	if result.status == "upgrade" then
 		if result.requirementsNotMet then
 			return false, "gear-score upgrade once you can use it"
@@ -2095,6 +2165,9 @@ function JustJunk.ItemEngine.FindLowestValueJunkForRoom()
 	return lowest
 end
 
+-- Why FindLowestValueJunkForLoot found nothing to destroy when there was room all along.
+JustJunk.ItemEngine.FREE_SLOT_REASON = "a general-purpose bag slot is already free"
+
 function JustJunk.ItemEngine.FindLowestValueJunkForLoot(itemLink, lootCount, isQuestLoot)
 	if type(itemLink) ~= "string" or type(lootCount) ~= "number" or lootCount < 1 then
 		return nil, "invalid loot"
@@ -2123,7 +2196,7 @@ function JustJunk.ItemEngine.FindLowestValueJunkForLoot(itemLink, lootCount, isQ
 		local free, family = C_Container.GetContainerNumFreeSlots(bag)
 		generalBags[bag] = family == 0
 		if family == 0 and free and free > 0 then
-			return nil, "a general-purpose bag slot is already free"
+			return nil, JustJunk.ItemEngine.FREE_SLOT_REASON
 		end
 	end
 
@@ -2208,8 +2281,16 @@ function JustJunk.ItemEngine.Initialize()
 	invalidationFrame:RegisterEvent("TRADE_SKILL_LIST_UPDATE")
 	invalidationFrame:RegisterEvent("TRADE_SKILL_DATA_SOURCE_CHANGED")
 	invalidationFrame:RegisterEvent("NEW_RECIPE_LEARNED")
+	invalidationFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+	local function OnGearScoringChanged()
+		if JustJunk.BagMarkers then JustJunk.BagMarkers.UpdateAll() end
+	end
 	invalidationFrame:SetScript("OnEvent", function(_, event)
-		if event == "SKILL_LINES_CHANGED" then
+		if event == "PLAYER_REGEN_ENABLED" then
+			-- A gear scorer answers nothing during combat and fires no event when it can
+			-- again, so markers painted in combat are redone from its real verdicts.
+			if JustJunk.ItemEngine.GetGearScoring() then OnGearScoringChanged() end
+		elseif event == "SKILL_LINES_CHANGED" then
 			playerProfessions = nil
 		elseif event == "EQUIPMENT_SETS_CHANGED" then
 			equipmentSetItemIDs = nil
@@ -2236,9 +2317,6 @@ function JustJunk.ItemEngine.Initialize()
 	end)
 
 	if EventRegistry then
-		local function OnGearScoringChanged()
-			if JustJunk.BagMarkers then JustJunk.BagMarkers.UpdateAll() end
-		end
 		EventRegistry:RegisterCallback("JustGear.GearScoringChanged", OnGearScoringChanged, JustJunk.ItemEngine)
 		if JustJunk.IS_FOREVER then
 			-- JustQuest scored gear before JustGear took it over; keep its event for older installs.
