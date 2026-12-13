@@ -26,6 +26,31 @@ TooltipStyle.HEX = {
 -- longest line. Lines are still added wrapped in case a long name gets past it.
 TooltipStyle.MAX_TEXT = 40
 
+-- The game's own coin art, sized to the text, in place of g, s and c.
+TooltipStyle.COIN = {
+	g = "|A:coin-gold:0:0:2:0|a",
+	s = "|A:coin-silver:0:0:2:0|a",
+	c = "|A:coin-copper:0:0:2:0|a",
+}
+
+-- The coins differ by colour alone, so colour-blind mode gets the letters, as the
+-- game's own money text does.
+local COIN_LETTERS = { g = "g", s = "s", c = "c" }
+function TooltipStyle.Coins()
+	local cvar = rawget(_G, "C_CVar")
+	local get = type(cvar) == "table" and cvar.GetCVarBool
+	if type(get) == "function" then
+		local ok, on = pcall(get, "colorblindMode")
+		if ok and on then return COIN_LETTERS end
+	end
+	return TooltipStyle.COIN
+end
+
+-- How many characters the text takes on screen: an icon counts as one.
+function TooltipStyle.Width(text)
+	return #(text:gsub("|A.-|a", "x"):gsub("|T.-|t", "x"))
+end
+
 -- "verdict (q1, q2)". The first qualifier always stays (it is the reason the
 -- line exists); each later one only while the text still fits.
 function TooltipStyle.Fit(verdict, quals)
@@ -33,7 +58,7 @@ function TooltipStyle.Fit(verdict, quals)
 	for i, qual in ipairs(quals or {}) do
 		local try = { unpack(kept) }
 		try[#try + 1] = qual
-		if i > 1 and #(verdict .. " (" .. table.concat(try, ", ") .. ")") > TooltipStyle.MAX_TEXT then break end
+		if i > 1 and TooltipStyle.Width(verdict .. " (" .. table.concat(try, ", ") .. ")") > TooltipStyle.MAX_TEXT then break end
 		kept = try
 	end
 	if #kept == 0 then return verdict end

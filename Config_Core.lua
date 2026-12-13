@@ -247,7 +247,7 @@ local function ShowStatus()
 	local status = JustJunk.MarketEngine and JustJunk.MarketEngine.GetSourceStatus()
 	if status then
 		print("  Market Sources: " .. status.activeCount .. " available")
-		for _, sourceID in ipairs({"tsm", "auctionator", "oribos"}) do
+		for _, sourceID in ipairs({"tsm", "auctionator", "oribos", "oneforall", "mastercraft", "bootybaybroker"}) do
 			local sourceInfo = status.sources and status.sources[sourceID]
 			if sourceInfo then
 				print("    " .. sourceInfo.name .. ": " .. (sourceInfo.available and "Available" or "Unavailable"))
@@ -380,6 +380,9 @@ local function InspectPricing(arg)
 		{ id = "tsm", name = "TSM", check = "CheckTSM", price = "GetTSMPrice" },
 		{ id = "auctionator", name = "Auctionator", check = "CheckAuctionator", price = "GetAuctionatorPrice" },
 		{ id = "oribos", name = "Oribos Exchange", check = "CheckOribos", price = "GetOribosPrice" },
+		{ id = "oneforall", name = "OneForAll", check = "CheckOneForAll", price = "GetOneForAllPrice" },
+		{ id = "mastercraft", name = "Mastercraft", check = "CheckMastercraft", price = "GetMastercraftPrice" },
+		{ id = "bootybaybroker", name = "BootyBayBroker", check = "CheckBootyBayBroker", price = "GetBootyBayBrokerPrice" },
 	}
 
 	PrintSlash("Pricing inspect for " .. tostring(itemLink))
@@ -387,12 +390,20 @@ local function InspectPricing(arg)
 		local checkFunc = JustJunk.MarketEngine and JustJunk.MarketEngine[source.check]
 		local priceFunc = JustJunk.MarketEngine and JustJunk.MarketEngine[source.price]
 		local available = checkFunc and checkFunc() or false
-		local price = (available and priceFunc) and (priceFunc(itemLink) or 0) or 0
-		print(string.format("  %s: %s (%s)", source.name, price > 0 and JustJunk.Utils.FormatMoney(price) or "No data", available and "available" or "unavailable"))
+		local price, note = 0, nil
+		if available and priceFunc then
+			price, note = priceFunc(itemLink)
+			price = price or 0
+		end
+		local state = available and "available" or "unavailable"
+		if note then state = state .. ", " .. note end
+		print(string.format("  %s: %s (%s)", source.name, price > 0 and JustJunk.Utils.FormatMoney(price) or "No data", state))
 	end
 
 	local finalPrice, finalSource = JustJunk.MarketEngine.GetPrice(itemLink)
 	print(string.format("  Final: %s (%s)", finalPrice > 0 and JustJunk.Utils.FormatMoney(finalPrice) or "No data", finalSource or "none"))
+	local state, why = JustJunk.MarketEngine.GetValueState(itemLink)
+	print(string.format("  AH value: %s (%s)", state or "nothing to update", tostring(why)))
 end
 
 local function InspectMarkers()

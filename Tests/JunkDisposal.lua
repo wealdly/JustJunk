@@ -1192,7 +1192,7 @@ local function LineFor(e, tip, shouldSell, reason, quality)
 	return tip.lines[1]
 end
 
-tests["decision tooltips are one styled line with no auction value"] = function()
+tests["decision tooltips are one styled line"] = function()
 	for _, forever in ipairs({ false, true }) do
 		local e, tip = TooltipEnvironment(forever)
 		e.Put(0, 1, 101, 10, 3, 0, 20, 100)
@@ -1268,7 +1268,16 @@ tests["decision tooltips shorten engine reasons and drop the ones that add nothi
 		["grey junk"] = false,
 		-- keep: value, settings, protection
 		["non-grey item, unknown market value"] = "unknown value",
-		["worth more on AH (TSM: 1g 0s 0c, 50s 0c profit after costs)"] = "worth auctioning",
+		["AH value loading"] = "AH value loading",
+		["worth more on AH (TSM: 1g 0s 0c, 50s 0c profit after costs)"] = "AH +50|A:coin-silver:0:0:2:0|a",
+		["worth more on AH (auctionator: 300g 0s 0c/stack, 212g 40s 7c profit after costs)"] = "AH +212|A:coin-gold:0:0:2:0|a",
+		["worth more on AH (auctionator: 20g 0s 0c, 12g 40s 7c profit after costs)"] = "AH +12|A:coin-gold:0:0:2:0|a 40|A:coin-silver:0:0:2:0|a",
+		["worth more on AH (auctionator: 20g 0s 0c, 3g 0s 7c profit after costs)"] = "AH +3|A:coin-gold:0:0:2:0|a",
+		["worth more on AH (auctionator: 9c, 7c profit after costs)"] = "AH +7|A:coin-copper:0:0:2:0|a",
+		["worth more on AH (somewhere, somehow)"] = "worth auctioning",
+		["worth more on AH (auctionator: 200g 0s 0c, 99g 99s 99c profit after costs)"] = "AH +99|A:coin-gold:0:0:2:0|a 99|A:coin-silver:0:0:2:0|a",
+		["worth more on AH (auctionator: 200g 0s 0c, 100g 99s 0c profit after costs)"] = "AH +100|A:coin-gold:0:0:2:0|a",
+		["worth more on AH (auctionator: 1c, 0c profit after costs)"] = "worth auctioning",
 		["quality too high (Rare > Uncommon)"] = "above sell quality",
 		["gear selling disabled"] = "gear selling off",
 		["consumable selling disabled"] = "consumable selling off",
@@ -1339,7 +1348,7 @@ tests["decision tooltips shorten engine reasons and drop the ones that add nothi
 			assert(got == nil, reason .. " -> " .. tostring(got))
 		else
 			assert(got == expected, reason .. " -> " .. tostring(got))
-			assert(#("keep (" .. got .. ")") <= 40, got .. " fits in 40 characters")
+			assert(e.jj.TooltipStyle.Width("keep (" .. got .. ")") <= 40, got .. " fits in 40 characters")
 		end
 	end
 end
@@ -1400,7 +1409,7 @@ tests["decision tooltips leave gear to JustGear's line when it shows one"] = fun
 	shown, kind = true, "no_upgrade"
 	assert(LineFor(e, tip, false, "manually kept") == KeepLine("keep (marked to keep)"))
 	assert(LineFor(e, tip, false, "worth more on AH (Auctionator: 1g, 50s profit after costs)")
-		== KeepLine("keep (worth auctioning)"))
+		== KeepLine("keep (AH +50|A:coin-silver:0:0:2:0|a)"))
 	-- JustGear silent: JustJunk's reason stands.
 	shown, kind = false, "no_upgrade"
 	assert(LineFor(e, tip, true, "confirmed Forever gear-score non-upgrade") == SellLine("sell (no upgrade)"))
@@ -1427,7 +1436,7 @@ tests["decision tooltips in combat drop only gear lines"] = function()
 		assert(LineFor(e, tip, false, "Forever gear-score upgrade") == nil)
 		assert(LineFor(e, tip, false, "within safety margin (ilvl 150 > 90)") == nil)
 		assert(LineFor(e, tip, false, "worth more on AH (Auctionator: 1g, 50s profit after costs)")
-			== KeepLine("keep (worth auctioning)"))
+			== KeepLine("keep (AH +50|A:coin-silver:0:0:2:0|a)"))
 		assert(LineFor(e, tip, false, "manually kept") == KeepLine("keep (marked to keep)"))
 		assert(LineFor(e, tip, true, "manual sell override") == SellLine("sell (marked to sell)"))
 		assert(not asked, "JustGear is not asked in combat")
@@ -2676,6 +2685,1520 @@ tests["forever judges the old off-hand reason by item level like its current wor
 		end } }
 		local sell, got = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
 		assert(sell and got == reason .. "; below safety threshold (ilvl 10 <= 90)", reason .. ": " .. tostring(got))
+	end
+end
+
+-- A full stack of a tradeable white trade good: an item kind JustJunk prices.
+local function PutPriced(e, slot, id, price)
+	local bagSlot, item = e.Put(0, slot, id, 10, 20, 1, 20, price)
+	item.classID = e.jj.ITEM_CLASS.TRADEGOOD
+	return bagSlot, item
+end
+
+-- Auctionator's age functions: days since each link's price was seen (e.ages).
+local function AddPriceAges(e)
+	e.ages = {}
+	local api = e.Auctionator.API.v1
+	api.GetAuctionAgeByItemLink = function(caller, link)
+		assert(caller == "JustJunk")
+		return e.ages[link]
+	end
+	api.GetAuctionAgeByItemID = function(caller, id)
+		assert(caller == "JustJunk" and type(id) == "number")
+		return e.ages["id:" .. id]
+	end
+end
+
+tests["auction values are fresh, old or missing, and never missing without a price source"] = function()
+	local e = NewEnvironment()
+	local market = e.jj.MarketEngine
+	local auctionator = e.Auctionator
+	assert(market.OLD_PRICE_DAYS == 7)
+	-- A source is installed and has no price.
+	local state, why = market.GetValueState("item:1")
+	assert(state == "missing" and type(why) == "string", tostring(state))
+	-- No source installed: nothing to update.
+	e.Auctionator = nil
+	market.ClearCache()
+	assert(market.GetValueState("item:1") == nil)
+	-- A price from a source that reports no age is trusted.
+	e.Auctionator = auctionator
+	e.prices["item:1"] = 500
+	market.ClearCache()
+	assert(market.GetValueState("item:1") == "fresh")
+	AddPriceAges(e)
+	assert(market.GetValueState("item:1") == "fresh", "no age for this item")
+	e.ages["item:1"] = 7
+	assert(market.GetValueState("item:1") == "fresh", "seven days is not old yet")
+	e.ages["item:1"] = 8
+	state, why = market.GetValueState("item:1")
+	assert(state == "old" and why:find("8 days", 1, true), tostring(why))
+	e.ages["item:1"] = "8"
+	assert(market.GetValueState("item:1") == "fresh", "an age that is not a number is no age")
+	auctionator.API.v1.GetAuctionAgeByItemLink = function() error("age lookup failed") end
+	assert(market.GetValueState("item:1") == "fresh", "a failing age lookup is no age")
+	-- A price found by item ID is aged by item ID.
+	AddPriceAges(e)
+	auctionator.API.v1.GetAuctionPriceByItemID = function(_, id) if id == 2 then return 300 end end
+	e.ages["item:2"], e.ages["id:2"] = 1, 30
+	assert(market.GetValueState("item:2") == "old")
+	-- TSM has no age to ask for.
+	e.TSM_API = { GetCustomPriceValue = function(source) if source == "dbmarket" then return 900 end end }
+	market.ClearCache()
+	local price, source = market.GetPrice("item:1")
+	assert(price == 900 and source == "tsm")
+	assert(market.GetValueState("item:1") == "fresh")
+	-- Oribos Exchange reports how old its data set is, in seconds.
+	e.TSM_API, e.Auctionator = nil, nil
+	local dataAge = 8 * 86400
+	e.OEMarketInfo = function(link)
+		if link == 0 then return true end
+		return { input = link, market = 700, age = dataAge }
+	end
+	market.ClearCache()
+	price, source = market.GetPrice("item:1")
+	assert(price == 700 and source == "oribos")
+	assert(market.GetValueState("item:1") == "old")
+	dataAge = 2 * 86400
+	assert(market.GetValueState("item:1") == "fresh")
+	dataAge = nil
+	assert(market.GetValueState("item:1") == "fresh")
+end
+
+tests["only a decision that rested on an auction value can have a missing or old one"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e = NewEnvironment(forever)
+		local engine = e.jj.ItemEngine
+		AddPriceAges(e)
+		e.settings.goldPerHour = 0
+		PutPriced(e, 1, 601)
+		PutPriced(e, 2, 602, 1)
+		PutPriced(e, 3, 603, 1)
+		PutPriced(e, 4, 604, 1000000)
+		PutPriced(e, 5, 605).bound = true
+		e.Put(0, 6, 606, 10)
+		e.ages["item:602"], e.ages["item:604"] = 30, 30
+		engine.RefreshSessionSettings()
+		local function Stale(slot)
+			local sell, reason, source, data = engine.GetBagSlotDecision(0, slot)
+			return engine.GetStaleAuctionValue(source, data), sell, reason
+		end
+		local stale, sell, reason = Stale(1)
+		assert(stale == "missing" and sell and reason == "no AH value, safe to sell", reason)
+		stale, sell, reason = Stale(2)
+		assert(stale == "old" and sell and reason == "not worth the AH trip", reason)
+		stale, sell, reason = Stale(3)
+		assert(stale == nil and sell and reason == "not worth the AH trip", reason)
+		stale, sell, reason = Stale(4)
+		assert(stale == "old" and not sell and reason:find("^worth more on AH"), reason)
+		stale, sell, reason = Stale(5)
+		assert(stale == nil and sell and reason == "soulbound item - auction value irrelevant", reason)
+		stale, sell = Stale(6)
+		assert(stale == nil and sell, "a grey never waits on an auction value")
+		e.settings.forceSellItems = { [601] = true }
+		engine.RefreshSessionSettings()
+		stale, sell, reason = Stale(1)
+		assert(stale == nil and sell and reason == "manual sell override", reason)
+		-- No price source installed: the same sale, and nothing to update.
+		e.Auctionator = nil
+		e.jj.MarketEngine.ClearCache()
+		stale, sell, reason = Stale(2)
+		assert(stale == nil and sell and reason == "no AH value, safe to sell", reason)
+	end
+end
+
+tests["decision tooltips say update AH values when the value behind the verdict is missing or old"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e, tip = TooltipEnvironment(forever)
+		AddPriceAges(e)
+		e.settings.goldPerHour = 0
+		PutPriced(e, 1, 601)
+		PutPriced(e, 2, 602, 1)
+		PutPriced(e, 3, 603, 1)
+		PutPriced(e, 4, 604, 1000000)
+		PutPriced(e, 5, 605).bound = true
+		PutPriced(e, 6, 606, 1000000)
+		e.ages["item:602"], e.ages["item:604"] = 30, 30
+		e.jj.ItemEngine.RefreshSessionSettings()
+		local function Line(slot)
+			tip:SetBagItem(0, slot)
+			assert(#tip.lines <= 1, "one line at most: " .. table.concat(tip.lines, " | "))
+			local body = tip.lines[1] and tip.lines[1]:match("^|cff00ccffJustJunk|r |cff%x%x%x%x%x%x(.+)|r$")
+			assert(not body or e.jj.TooltipStyle.Width(body) <= e.jj.TooltipStyle.MAX_TEXT, tostring(body))
+			return tip.lines[1]
+		end
+		assert(Line(1) == SellLine("sell (no AH value, update AH values)"), Line(1))
+		local args = tip.args[1]
+		assert(math.abs(args[2] - 0x66 / 255) < 1e-6 and args[4] == true, "the verdict's colour, wrapped")
+		assert(Line(2) == SellLine("sell (low AH value, update AH values)"), Line(2))
+		assert(Line(3) == SellLine("sell (low AH value)"), Line(3))
+		-- The gain and the note fit together.
+		assert(Line(4) == KeepLine("keep (AH +1899|A:coin-gold:0:0:2:0|a, update AH values)"), Line(4))
+		assert(Line(5) == SellLine("sell"), Line(5))
+		assert(Line(6) == KeepLine("keep (AH +1899|A:coin-gold:0:0:2:0|a)"), Line(6))
+		-- Unpriced gear kept for want of a price.
+		e.jj.ItemEngine.GetBagSlotDecision = function()
+			return false, "non-grey item, unknown market value", "no_data",
+				{ itemLink = "item:700", quality = 2, classID = e.jj.ITEM_CLASS.ARMOR }
+		end
+		assert(Line(1) == KeepLine("keep (unknown value, update AH values)"), Line(1))
+		-- No price source installed: the line as it was.
+		e.Auctionator = nil
+		e.jj.MarketEngine.ClearCache()
+		assert(Line(1) == KeepLine("keep (unknown value)"), Line(1))
+	end
+end
+
+-- Sells through a merchant visit and returns the item IDs sold, in order.
+local function VisitMerchant(e)
+	local sold = {}
+	e.MerchantFrame = { IsShown = function() return true end }
+	e.C_Container.UseContainerItem = function(bag, slot)
+		sold[#sold + 1] = e.bags[bag][slot].itemID
+		e.bags[bag][slot] = nil
+	end
+	e.Fire("MERCHANT_SHOW")
+	for _ = 1, 30 do e.Tick(1) end
+	e.Fire("MERCHANT_CLOSED")
+	return table.concat(sold, ",")
+end
+
+local function ValueNotes(e)
+	local notes = {}
+	for _, message in ipairs(e.messages) do
+		if message:find("AH values", 1, true) then notes[#notes + 1] = message end
+	end
+	return notes
+end
+
+local function StockForMerchant(e)
+	e.settings.goldPerHour = 0
+	PutPriced(e, 1, 601)
+	PutPriced(e, 2, 602, 1)
+	PutPriced(e, 3, 603, 1)
+	PutPriced(e, 4, 604, 1000000)
+	PutPriced(e, 5, 605).bound = true
+	e.Put(0, 6, 606, 10)
+end
+
+tests["a merchant visit prints one line counting sales made on missing or old AH values"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e = NewEnvironment(forever)
+		AddPriceAges(e)
+		StockForMerchant(e)
+		e.ages["item:602"], e.ages["item:604"] = 30, 30
+		local sold = VisitMerchant(e)
+		assert(sold == "601,602,603,605,606", sold)
+		local notes = ValueNotes(e)
+		assert(#notes == 1, #notes .. " notes")
+		assert(notes[1] == "|cff00ccffJustJunk:|r 40 item(s) had missing or old AH values."
+			.. " Update AH values for better decisions.", notes[1])
+		-- The next visit sells nothing new and says nothing more.
+		assert(VisitMerchant(e) == "" and #ValueNotes(e) == 1)
+
+		-- The same bags with fresh prices only: the same sales, counted for what was missing.
+		local fresh = NewEnvironment(forever)
+		StockForMerchant(fresh)
+		assert(VisitMerchant(fresh) == sold, "price age never changes what is sold")
+		notes = ValueNotes(fresh)
+		assert(#notes == 1 and notes[1]:find(" 20 item(s) had ", 1, true), notes[1])
+
+		-- No price source installed: the unpriced stacks sell as before and nothing is said.
+		local bare = NewEnvironment(forever)
+		StockForMerchant(bare)
+		bare.Auctionator = nil
+		assert(VisitMerchant(bare) == "601,602,603,604,605,606")
+		assert(#ValueNotes(bare) == 0)
+	end
+end
+
+-- WoW Forever item links as the game writes them, and the key OneForAll's scan keeps
+-- each under (taken by running its own key function on these links).
+local EAGLE_LINK = "|cff1eff00|Hitem:15223::::::::19:258:::1:12729:::::|h[Jagged Star of the Eagle]|h|r"
+local EAGLE_KEY = "item:15223::::::::::::1:12729"
+local OWL_LINK = "|cff1eff00|Hitem:7474:120:::::::22:62::1:1:12753:::::|h[Regal Leggings of the Owl]|h|r"
+local OWL_KEY = "item:7474:::::::::::1:1:12753"
+local BEAR_LINK = "|cff1eff00|Hitem:9845::::::845:1057849472:30:::::::::|h[Banded Helm of the Bear]|h|r"
+local BEAR_KEY = "item:9845::::::845::::::0"
+local PLAIN_LINK = "|cff1eff00|Hitem:4567::::::::20:::::::::|h[Merc Sword]|h|r"
+local DAY = 86400
+local FOREVER_REALM = "CAMWOW US1 Realm 7 PvE"
+
+-- A WoW Forever character: the realm functions the price sources build their keys
+-- from, and a wall clock (e.clock) for scan times.
+local function OnForeverRealm(e)
+	e.clock = 2000000000
+	e.time = function() return e.clock end
+	e.realm, e.normalizedRealm, e.faction = FOREVER_REALM, "", "Alliance"
+	e.GetRealmName = function() return e.realm end
+	e.GetNormalizedRealmName = function() return e.normalizedRealm end
+	e.UnitFactionGroup = function(unit)
+		assert(unit == "player")
+		return e.faction
+	end
+end
+
+local function Price(e, link, preferred)
+	e.jj.MarketEngine.ClearCache()
+	return e.jj.MarketEngine.GetPrice(link, preferred)
+end
+
+local function State(e, link, preferred)
+	e.jj.MarketEngine.ClearCache()
+	return e.jj.MarketEngine.GetValueState(link, preferred)
+end
+
+local function AssertPrice(e, link, wantPrice, wantSource, preferred)
+	local price, source = Price(e, link, preferred)
+	assert(price == wantPrice and source == wantSource,
+		string.format("%s: %s from %s, wanted %s from %s", link:match("%[(.-)%]") or link, tostring(price), tostring(source),
+			tostring(wantPrice), wantSource))
+end
+
+local function OneForAllScan(e, age)
+	return {
+		t = e.clock - (age or 1) * DAY,
+		fixed = { [4567] = 900 },
+		var = { [EAGLE_KEY] = 2368, [OWL_KEY] = 3295, [BEAR_KEY] = 555 },
+		fav = { [2589] = { 1200, 2 } },
+	}
+end
+
+tests["neither saved-scan price source exists until its addon has scan data, on either client"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e = NewEnvironment(forever)
+		local market = e.jj.MarketEngine
+		assert(not market.IsSourceAvailable("oneforall") and not market.IsSourceAvailable("mastercraft"))
+		local status = market.GetSourceStatus()
+		assert(status.activeCount == 1 and status.sources.auctionator.available)
+		assert(status.sources.oneforall.name == "OneForAll" and not status.sources.oneforall.available)
+		assert(status.sources.mastercraft.name == "Mastercraft" and not status.sources.mastercraft.available)
+		assert(market.GetOneForAllPrice(EAGLE_LINK) == 0 and market.GetMastercraftPrice(PLAIN_LINK) == 0)
+		assert(market.GetOneForAllScanTime() == nil)
+		assert(status.sources.bootybaybroker.name == "BootyBayBroker" and not status.sources.bootybaybroker.available)
+		assert(not market.IsSourceAvailable("bootybaybroker") and market.GetBootyBayBrokerPrice(PLAIN_LINK) == 0)
+		e.prices[PLAIN_LINK] = 500
+		AssertPrice(e, PLAIN_LINK, 500, "auctionator")
+		AssertPrice(e, EAGLE_LINK, 0, "no_data")
+		-- The addons loaded without the data JustJunk reads: still no source.
+		OnForeverRealm(e)
+		e.OneForAllDB, e.MastercraftDB = {}, { prices = {} }
+		market.ClearCache()
+		assert(not market.IsSourceAvailable("oneforall") and not market.IsSourceAvailable("mastercraft"))
+		e.Auctionator = nil
+		assert(State(e, PLAIN_LINK) == nil, "nothing installed that could be updated")
+	end
+end
+
+tests["OneForAll's scan prices gear by random-bonus variant and by item ID under its realm key"] = function()
+	local e = NewEnvironment(true)
+	local market = e.jj.MarketEngine
+	OnForeverRealm(e)
+	e.Auctionator = nil
+	e.OneForAllDB = { ahScan = { ["?-Alliance"] = OneForAllScan(e) } }
+	AssertPrice(e, EAGLE_LINK, 2368, "oneforall")
+	AssertPrice(e, OWL_LINK, 3295, "oneforall")
+	AssertPrice(e, BEAR_LINK, 555, "oneforall")
+	AssertPrice(e, PLAIN_LINK, 900, "oneforall")
+	-- Another bonus of the same item is another price, and there is none for it.
+	AssertPrice(e, EAGLE_LINK:gsub("12729", "12730"), 0, "no_data")
+	AssertPrice(e, BEAR_LINK:gsub(":845:", ":846:"), 0, "no_data")
+	-- A random-bonus item is never priced by its bare item ID.
+	e.OneForAllDB.ahScan["?-Alliance"].fixed[15223] = nil
+	AssertPrice(e, "item:15223", 0, "no_data")
+	-- Its other saved lists (crate listings) are not prices.
+	AssertPrice(e, "|cffffffff|Hitem:2589::::::::20:::::::::|h[Linen Cloth]|h|r", 0, "no_data")
+	-- The whole scan has one age.
+	local state, why = State(e, EAGLE_LINK)
+	assert(state == "fresh" and why:find("1 days", 1, true), tostring(why))
+	assert(market.GetOneForAllScanTime() == e.clock - DAY)
+	e.OneForAllDB.ahScan["?-Alliance"].t = e.clock - 8 * DAY
+	assert(State(e, EAGLE_LINK) == "old" and State(e, PLAIN_LINK) == "old")
+
+	-- The key is the normalized realm name when the game gives one, the realm name when
+	-- it gives none, and "?" when it gives an empty one.
+	e.normalizedRealm = "Stormrage"
+	AssertPrice(e, EAGLE_LINK, 0, "no_data")
+	e.OneForAllDB.ahScan["Stormrage-Alliance"] = OneForAllScan(e)
+	AssertPrice(e, EAGLE_LINK, 2368, "oneforall")
+	e.normalizedRealm = nil
+	AssertPrice(e, EAGLE_LINK, 0, "no_data")
+	e.OneForAllDB.ahScan[FOREVER_REALM .. "-Alliance"] = { t = e.clock, var = { [EAGLE_KEY] = 77 } }
+	AssertPrice(e, EAGLE_LINK, 77, "oneforall")
+	e.faction = "Horde"
+	AssertPrice(e, EAGLE_LINK, 0, "no_data")
+	e.faction = nil
+	e.OneForAllDB.ahScan[FOREVER_REALM .. "-?"] = { t = e.clock, var = { [EAGLE_KEY] = 78 } }
+	AssertPrice(e, EAGLE_LINK, 78, "oneforall")
+end
+
+tests["malformed OneForAll data is no price and never an error"] = function()
+	local e = NewEnvironment(true)
+	local market = e.jj.MarketEngine
+	OnForeverRealm(e)
+	e.Auctionator = nil
+	local shapes = {
+		"text", { ahScan = 5 }, { ahScan = { ["?-Alliance"] = true } },
+		{ ahScan = { ["?-Alliance"] = { t = "soon", fixed = "none", var = 7 } } },
+		{ ahScan = { ["?-Alliance"] = { fixed = { [4567] = "900" }, var = { [EAGLE_KEY] = -5 } } } },
+		{ ahScan = { ["?-Alliance"] = { fixed = { [4567] = 0 }, var = { [EAGLE_KEY] = {} } } } },
+	}
+	for index, shape in ipairs(shapes) do
+		e.OneForAllDB = shape
+		AssertPrice(e, EAGLE_LINK, 0, "no_data")
+		AssertPrice(e, PLAIN_LINK, 0, "no_data")
+		assert(market.GetOneForAllAge(EAGLE_LINK) == nil and market.GetOneForAllScanTime() == nil, "shape " .. index)
+	end
+	-- A price without a scan time is a price of unknown age.
+	e.OneForAllDB = { ahScan = { ["?-Alliance"] = { var = { [EAGLE_KEY] = 2368 } } } }
+	AssertPrice(e, EAGLE_LINK, 2368, "oneforall")
+	assert(State(e, EAGLE_LINK) == "fresh")
+	-- Links that are not item links, and a bonus count no link carries.
+	for _, link in ipairs({ "", "item:", "|Hspell:1|h[x]|h", "item:15223::::::::::::99999999999:1" }) do
+		assert(market.GetOneForAllPrice(link) == 0, link)
+	end
+	assert(market.GetOneForAllPrice(nil) == 0 and market.GetOneForAllPrice(15223) == 0)
+	-- Realm functions that fail or answer with something else.
+	e.OneForAllDB = { ahScan = { ["?-Alliance"] = OneForAllScan(e), ["?-?"] = { t = e.clock, var = { [EAGLE_KEY] = 9 } } } }
+	e.GetNormalizedRealmName = function() error("no realm yet") end
+	e.GetRealmName = function() return 7 end
+	e.UnitFactionGroup = function() return nil end
+	AssertPrice(e, EAGLE_LINK, 9, "oneforall")
+end
+
+tests["a public OneForAll price function is asked instead of its saved scan"] = function()
+	local e = NewEnvironment(true)
+	local market = e.jj.MarketEngine
+	OnForeverRealm(e)
+	e.Auctionator = nil
+	e.OneForAllDB = { ahScan = { ["?-Alliance"] = OneForAllScan(e, 30) } }
+	local asked
+	e.OneForAll_API = {
+		GetAuctionPrice = function(link)
+			asked = link
+			if link == EAGLE_LINK then return 4000 end
+		end,
+		GetAuctionScanAge = function() return 3 * DAY end,
+	}
+	AssertPrice(e, EAGLE_LINK, 4000, "oneforall")
+	assert(asked == EAGLE_LINK)
+	local state, why = State(e, EAGLE_LINK)
+	assert(state == "fresh" and why:find("3 days", 1, true), tostring(why))
+	assert(market.GetOneForAllScanTime() == e.clock - 3 * DAY)
+	AssertPrice(e, PLAIN_LINK, 0, "no_data")
+	-- It is the source even with nothing saved, and a failing call is no price.
+	e.OneForAllDB = nil
+	AssertPrice(e, EAGLE_LINK, 4000, "oneforall")
+	e.OneForAll_API.GetAuctionPrice = function() error("not ready") end
+	e.OneForAll_API.GetAuctionScanAge = function() error("not ready") end
+	AssertPrice(e, EAGLE_LINK, 0, "no_data")
+	assert(market.GetOneForAllScanTime() == nil)
+	e.OneForAll_API.GetAuctionPrice = function() return "4000" end
+	AssertPrice(e, EAGLE_LINK, 0, "no_data")
+	-- A table that is not that API leaves the saved scan in use.
+	e.OneForAll_API = { GetAuctionPrice = true }
+	e.OneForAllDB = { ahScan = { ["?-Alliance"] = OneForAllScan(e) } }
+	AssertPrice(e, EAGLE_LINK, 2368, "oneforall")
+end
+
+local function MastercraftBooks(e)
+	return {
+		pricesUnitFixed = true,
+		prices = {
+			["us-normal-Alliance"] = {
+				items = {
+					[601] = { p = 450, t = e.clock - 2 * DAY, n = 3 },
+					[602] = { p = 300, t = e.clock - 9 * DAY, gone = true },
+					[603] = { p = "450", t = e.clock },
+					[604] = { p = 100 },
+					[605] = "listed",
+					[606] = { p = 0, t = e.clock },
+				},
+				lastScan = e.clock - 2 * DAY,
+				auctionatorAt = e.clock,
+			},
+			["us-normal-Horde"] = { items = { [607] = { p = 1, t = e.clock } }, lastScan = e.clock },
+			["eu-roleplay-pvp-Alliance"] = { items = { [608] = { p = 8, t = e.clock } } },
+			["Stormrage-Alliance"] = { items = { [609] = { p = 9, t = e.clock } } },
+		},
+	}
+end
+
+tests["Mastercraft's own scanned prices are read from this server's book with their age"] = function()
+	local e = NewEnvironment(true)
+	local market = e.jj.MarketEngine
+	OnForeverRealm(e)
+	e.Auctionator = nil
+	e.MastercraftDB = MastercraftBooks(e)
+	assert(market.GetMastercraftScanTime == nil, "its scan follows its own list and is not read")
+	AssertPrice(e, "item:601", 450, "mastercraft")
+	local state, why = State(e, "item:601")
+	assert(state == "fresh" and why:find("2 days", 1, true), tostring(why))
+	-- No longer listed at its last scan: the last price it saw, and always old.
+	AssertPrice(e, "item:602", 300, "mastercraft")
+	assert(State(e, "item:602") == "old")
+	for id = 603, 607 do AssertPrice(e, "item:" .. id, 0, "no_data") end
+	-- One book per server: numbered realms of a region and ruleset share it.
+	e.realm = "CAMWOW US1 Realm 2 PvE"
+	AssertPrice(e, "item:601", 450, "mastercraft")
+	e.realm = "CAMWOW EU5 Realm 4 RP PvP"
+	AssertPrice(e, "item:601", 0, "no_data")
+	AssertPrice(e, "item:608", 8, "mastercraft")
+	e.realm = "Stormrage"
+	AssertPrice(e, "item:609", 9, "mastercraft")
+	e.realm = FOREVER_REALM
+	e.faction = "Horde"
+	AssertPrice(e, "item:601", 0, "no_data")
+	AssertPrice(e, "item:607", 1, "mastercraft")
+	-- No realm name from the game: no key, no price.
+	e.faction, e.realm = "Alliance", ""
+	AssertPrice(e, "item:601", 0, "no_data")
+	e.realm = nil
+	AssertPrice(e, "item:601", 0, "no_data")
+	-- A book from before its unit-price fix holds wrong prices.
+	e.realm = FOREVER_REALM
+	e.MastercraftDB.pricesUnitFixed = nil
+	market.ClearCache()
+	assert(not market.IsSourceAvailable("mastercraft"))
+	AssertPrice(e, "item:601", 0, "no_data")
+end
+
+tests["malformed Mastercraft data is no price and never an error"] = function()
+	local e = NewEnvironment(true)
+	local market = e.jj.MarketEngine
+	OnForeverRealm(e)
+	e.Auctionator = nil
+	local shapes = {
+		"text", { pricesUnitFixed = true }, { pricesUnitFixed = true, prices = 3 },
+		{ pricesUnitFixed = true, prices = { ["us-normal-Alliance"] = "book" } },
+		{ pricesUnitFixed = true, prices = { ["us-normal-Alliance"] = { items = 7, lastScan = "today" } } },
+		{ pricesUnitFixed = true, prices = { ["us-normal-Alliance"] = { items = { [601] = { p = {}, t = {} } } } } },
+		{ pricesUnitFixed = true, prices = { ["us-normal-Alliance"] = { items = { [601] = { p = 450, t = "then" } } } } },
+	}
+	for index, shape in ipairs(shapes) do
+		e.MastercraftDB = shape
+		AssertPrice(e, "item:601", 0, "no_data")
+		assert(market.GetMastercraftAge("item:601") == nil, "shape " .. index)
+	end
+	assert(market.GetMastercraftPrice(nil) == 0 and market.GetMastercraftPrice("not a link") == 0)
+end
+
+tests["a public Mastercraft price function is asked instead, and only for its own scanned prices"] = function()
+	local e = NewEnvironment(true)
+	local market = e.jj.MarketEngine
+	OnForeverRealm(e)
+	e.Auctionator = nil
+	e.MastercraftDB = MastercraftBooks(e)
+	e.Mastercraft_API = {
+		GetPrice = function(itemID)
+			assert(type(itemID) == "number")
+			if itemID == 601 then return 700, e.clock - 4 * DAY end
+			-- A price it passes on from another addon has no time seen.
+			if itemID == 602 then return 800, nil end
+		end,
+	}
+	AssertPrice(e, "item:601", 700, "mastercraft")
+	local state, why = State(e, "item:601")
+	assert(state == "fresh" and why:find("4 days", 1, true), tostring(why))
+	AssertPrice(e, "item:602", 0, "no_data")
+	e.MastercraftDB = nil
+	AssertPrice(e, "item:601", 700, "mastercraft")
+	e.Mastercraft_API.GetPrice = function() error("not ready") end
+	AssertPrice(e, "item:601", 0, "no_data")
+	assert(market.GetMastercraftAge("item:601") == nil)
+end
+
+tests["price sources are asked in order, a variant price first, and a fresh price beats an old one"] = function()
+	local e = NewEnvironment(true)
+	OnForeverRealm(e)
+	AddPriceAges(e)
+	e.OneForAllDB = { ahScan = { ["?-Alliance"] = OneForAllScan(e) } }
+	e.MastercraftDB = { pricesUnitFixed = true, prices = { ["us-normal-Alliance"] = { items = {
+		[4567] = { p = 800, t = e.clock - DAY },
+		[15223] = { p = 2000, t = e.clock - DAY },
+	} } } }
+	local scan = e.OneForAllDB.ahScan["?-Alliance"]
+	local book = e.MastercraftDB.prices["us-normal-Alliance"].items
+
+	-- Gear without a random bonus: the existing sources, then the gear scan, then Mastercraft.
+	e.prices[PLAIN_LINK] = 1000
+	AssertPrice(e, PLAIN_LINK, 1000, "auctionator")
+	e.prices[PLAIN_LINK] = nil
+	AssertPrice(e, PLAIN_LINK, 900, "oneforall")
+	scan.fixed[4567] = nil
+	AssertPrice(e, PLAIN_LINK, 800, "mastercraft")
+	scan.fixed[4567] = 900
+
+	-- This very variant has a price of its own: that one first, unless a source is preferred.
+	e.prices[EAGLE_LINK] = 1000
+	AssertPrice(e, EAGLE_LINK, 2368, "oneforall")
+	AssertPrice(e, EAGLE_LINK, 2368, "oneforall", "auto")
+	AssertPrice(e, EAGLE_LINK, 2368, "oneforall", "oneforall")
+	AssertPrice(e, EAGLE_LINK, 1000, "auctionator", "auctionator")
+	AssertPrice(e, EAGLE_LINK, 1000, "auctionator", "tsm")
+	AssertPrice(e, EAGLE_LINK, 2000, "mastercraft", "mastercraft")
+	AssertPrice(e, EAGLE_LINK, 1000, "auctionator", "no such source")
+	-- A variant the scan has no price for: the usual order.
+	local otherEagle = EAGLE_LINK:gsub("12729", "12730")
+	e.prices[otherEagle] = 1000
+	AssertPrice(e, otherEagle, 1000, "auctionator")
+	-- A preferred source goes first for any item.
+	e.prices[PLAIN_LINK] = 1000
+	AssertPrice(e, PLAIN_LINK, 900, "oneforall", "oneforall")
+	AssertPrice(e, PLAIN_LINK, 800, "mastercraft", "mastercraft")
+	AssertPrice(e, PLAIN_LINK, 1000, "auctionator", "oribos")
+
+	-- An old price gives way to the first fresh one further down.
+	e.ages[PLAIN_LINK] = 30
+	AssertPrice(e, PLAIN_LINK, 900, "oneforall")
+	assert(State(e, PLAIN_LINK) == "fresh")
+	scan.t = e.clock - 30 * DAY
+	AssertPrice(e, PLAIN_LINK, 800, "mastercraft")
+	assert(State(e, PLAIN_LINK) == "fresh")
+	-- None is fresh: the first in order, and it is old.
+	book[4567].t = e.clock - 30 * DAY
+	AssertPrice(e, PLAIN_LINK, 1000, "auctionator")
+	assert(State(e, PLAIN_LINK) == "old")
+	-- An old variant price gives way too, and comes back first when nothing is fresh.
+	AssertPrice(e, EAGLE_LINK, 1000, "auctionator")
+	assert(State(e, EAGLE_LINK) == "fresh")
+	e.ages[EAGLE_LINK] = 30
+	AssertPrice(e, EAGLE_LINK, 2000, "mastercraft")
+	book[15223].t = e.clock - 30 * DAY
+	AssertPrice(e, EAGLE_LINK, 2368, "oneforall")
+	assert(State(e, EAGLE_LINK) == "old")
+	-- A source that cannot tell its price's age is not old.
+	e.ages[PLAIN_LINK] = nil
+	AssertPrice(e, PLAIN_LINK, 1000, "auctionator")
+end
+
+-- Oribos Exchange with one price for every item, its data set this many days old.
+local function AddOribos(e, price, days)
+	e.OEMarketInfo = function(link)
+		if link == 0 then return true end
+		return { input = link, market = price, age = days * DAY }
+	end
+end
+
+tests["the first fresh price in order wins, whichever source has it"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e = NewEnvironment(forever)
+		AddPriceAges(e)
+		AddOribos(e, 700, 1)
+		e.prices["item:1"], e.ages["item:1"] = 500, 30
+		-- An old price gives way to the first fresh one further down the order.
+		AssertPrice(e, "item:1", 700, "oribos")
+		assert(State(e, "item:1") == "fresh")
+		AssertPrice(e, "item:1", 700, "oribos", "auctionator")
+		AssertPrice(e, "item:1", 700, "oribos", "oribos")
+		-- Both fresh: the order decides.
+		e.ages["item:1"] = 7
+		AssertPrice(e, "item:1", 500, "auctionator")
+		AssertPrice(e, "item:1", 700, "oribos", "oribos")
+		-- The preferred source is old, another is fresh.
+		AddOribos(e, 700, 30)
+		AssertPrice(e, "item:1", 500, "auctionator", "oribos")
+		assert(State(e, "item:1", "oribos") == "fresh")
+		-- None is fresh: the first in order, and it is old.
+		e.ages["item:1"] = 30
+		AssertPrice(e, "item:1", 500, "auctionator")
+		assert(State(e, "item:1") == "old")
+		AssertPrice(e, "item:1", 700, "oribos", "oribos")
+		assert(State(e, "item:1", "oribos") == "old")
+		-- A source that cannot tell its price's age is fresh.
+		e.TSM_API = { GetCustomPriceValue = function(source) if source == "dbmarket" then return 900 end end }
+		AssertPrice(e, "item:1", 900, "tsm")
+		AssertPrice(e, "item:1", 900, "tsm", "oribos")
+	end
+end
+
+tests["an old price gives way to the first fresh one of several"] = function()
+	local e = NewEnvironment(true)
+	OnForeverRealm(e)
+	AddPriceAges(e)
+	AddOribos(e, 700, 1)
+	e.OneForAllDB = { ahScan = { ["?-Alliance"] = OneForAllScan(e) } }
+	e.prices[PLAIN_LINK], e.ages[PLAIN_LINK] = 1000, 30
+	AssertPrice(e, PLAIN_LINK, 700, "oribos")
+	assert(State(e, PLAIN_LINK) == "fresh")
+	AssertPrice(e, PLAIN_LINK, 900, "oneforall", "oneforall")
+	AddOribos(e, 700, 30)
+	AssertPrice(e, PLAIN_LINK, 900, "oneforall")
+end
+
+tests["one price source alone gives its price whatever its age"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e = NewEnvironment(forever)
+		AddPriceAges(e)
+		e.prices["item:1"], e.ages["item:1"] = 500, 30
+		AssertPrice(e, "item:1", 500, "auctionator")
+		assert(State(e, "item:1") == "old")
+		AssertPrice(e, "item:1", 500, "auctionator", "oribos")
+	end
+end
+
+tests["a Mastercraft price no longer listed is old whatever its time, and any fresh price beats it"] = function()
+	local e = NewEnvironment(true)
+	local market = e.jj.MarketEngine
+	OnForeverRealm(e)
+	AddPriceAges(e)
+	e.MastercraftDB = { pricesUnitFixed = true, prices = { ["us-normal-Alliance"] = { items = {
+		[601] = { p = 300, t = e.clock - DAY, gone = true },
+		[602] = { p = 300, t = e.clock - DAY, gone = false },
+		[603] = { p = 300, t = e.clock - DAY, gone = "yes" },
+	} } } }
+	-- Seen yesterday, gone at the last reading: the last-known price, and old.
+	AssertPrice(e, "item:601", 300, "mastercraft")
+	local state, why = State(e, "item:601")
+	assert(state == "old" and why:find("1 days", 1, true) and why:find("no longer listed", 1, true), tostring(why))
+	assert(market.GetMastercraftAge("item:601") == 1, "its time is still its time")
+	-- Read as Mastercraft reads it: any value but nil and false.
+	assert(State(e, "item:602") == "fresh" and State(e, "item:603") == "old")
+	-- Any fresh price beats it, also when Mastercraft is asked first.
+	e.prices["item:601"], e.prices["item:602"] = 500, 500
+	AssertPrice(e, "item:601", 500, "auctionator", "mastercraft")
+	AssertPrice(e, "item:602", 300, "mastercraft", "mastercraft")
+	-- With no fresh price it is the first in order again.
+	e.ages["item:601"] = 30
+	AssertPrice(e, "item:601", 300, "mastercraft", "mastercraft")
+	AssertPrice(e, "item:601", 500, "auctionator")
+	assert(State(e, "item:601") == "old")
+end
+
+tests["a price from the new sources decides like any other auction price"] = function()
+	local e = NewEnvironment(true)
+	OnForeverRealm(e)
+	e.settings.goldPerHour = 0
+	PutPriced(e, 1, 601)
+	PutPriced(e, 2, 602)
+	e.jj.ItemEngine.RefreshSessionSettings()
+	local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+	assert(sell and reason == "no AH value, safe to sell", reason)
+	e.MastercraftDB = { pricesUnitFixed = true, prices = { ["us-normal-Alliance"] = { items = {
+		[601] = { p = 1000000, t = e.clock - 30 * DAY },
+	} } } }
+	e.jj.MarketEngine.ClearCache()
+	local source, data
+	sell, reason, source, data = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+	assert(not sell and reason:find("^worth more on AH %(mastercraft: "), reason)
+	assert(e.jj.ItemEngine.GetStaleAuctionValue(source, data) == "old")
+	sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 2)
+	assert(sell and reason == "no AH value, safe to sell", reason)
+end
+
+-- Auctionator's price-update registration: e.priceUpdate() is the callback it was given.
+local function AddPriceUpdates(e)
+	e.Auctionator.API.v1.RegisterForDBUpdate = function(caller, callback)
+		assert(caller == "JustJunk" and type(callback) == "function")
+		assert(not e.priceUpdate, "registered once")
+		e.priceUpdate = callback
+	end
+end
+
+-- The game's instant item data, from e.items.
+local function AddItemKinds(e)
+	e.C_Item.GetItemInfoInstant = function(link)
+		local item = e.items[link]
+		if item then return item.id, "", "", item.equipSlot or "", 0, item.classID, 0 end
+	end
+end
+
+-- The commodities a reading of the whole market is recognised by.
+local REFERENCE_ITEM_IDS = { 2589, 10940, 2770, 2318, 2447 }
+
+-- An Auctionator that prices by item ID (e.idPrices) and tells each price's age
+-- (e.ages["id:N"]): the first `count` reference commodities were seen `days` ago, the
+-- others never. e.idAsked lists the item IDs it was asked for.
+local function SeeReferenceItems(e, count, days)
+	if not e.ages then AddPriceAges(e) end
+	e.idPrices, e.idAsked = e.idPrices or {}, {}
+	e.Auctionator.API.v1.GetAuctionPriceByItemID = function(caller, id)
+		assert(caller == "JustJunk" and type(id) == "number")
+		e.idAsked[#e.idAsked + 1] = id
+		return e.idPrices[id]
+	end
+	for index, id in ipairs(REFERENCE_ITEM_IDS) do
+		if index <= count then
+			e.idPrices[id], e.ages["id:" .. id] = 40, days
+		else
+			e.idPrices[id], e.ages["id:" .. id] = nil, nil
+		end
+	end
+	e.jj.MarketEngine.ClearCache()
+end
+
+tests["three reference commodities Auctionator saw lately count as its reading of the whole market"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e = NewEnvironment(forever)
+		local market = e.jj.MarketEngine
+		local api = e.Auctionator.API.v1
+		AddPriceUpdates(e)
+		e.C_AuctionHouse = { ReplicateItems = function() end }
+		market.Initialize()
+		market.Initialize()
+		-- No scan time is kept and the client's whole-market event is not listened for.
+		for _, frame in ipairs(e.frames) do assert(not frame.events.REPLICATE_ITEM_LIST_UPDATE) end
+		assert(e.jj.ConfigData.defaults.profile.merchant.auctionatorFullScanTimes == nil)
+		assert(market.GetAuctionatorScanTime == nil)
+		-- No reading known: unknown asks.
+		assert(State(e, "item:1") == "missing")
+		-- A search prices one item: one or two fresh prices are no scan.
+		SeeReferenceItems(e, 1, 1)
+		assert(State(e, "item:1") == "missing", "one search")
+		SeeReferenceItems(e, 2, 1)
+		assert(State(e, "item:1") == "missing", "two searches")
+		SeeReferenceItems(e, 3, 1)
+		local state, why = State(e, "item:1")
+		assert(state == nil and why == "no price after a recent scan", tostring(why))
+		assert(State(e, PLAIN_LINK) == nil, "every kind of item")
+		SeeReferenceItems(e, 3, 7)
+		assert(State(e, "item:1") == nil, "seven days is still recent")
+		SeeReferenceItems(e, 5, 8)
+		assert(State(e, "item:1") == "missing", "the reading is old now")
+		-- Any three of them, wherever they stand in the list.
+		SeeReferenceItems(e, 5, 1)
+		e.idPrices[2589], e.idPrices[2770] = nil, nil
+		assert(State(e, "item:1") == nil, "the three that have a price")
+		-- A price whose age is unknown, or an age without a price, tells nothing.
+		for _, age in ipairs({ "1", {}, false, 8 }) do
+			e.ages["id:10940"] = age
+			assert(State(e, "item:1") == "missing", "age " .. tostring(age))
+		end
+		e.ages["id:10940"] = 0
+		assert(State(e, "item:1") == nil, "seen today")
+		for _, price in ipairs({ 0, -1, "40", {}, false }) do
+			e.idPrices[10940] = price
+			assert(State(e, "item:1") == "missing", "price " .. tostring(price))
+		end
+		-- A failing or missing call tells nothing and raises nothing.
+		SeeReferenceItems(e, 5, 1)
+		local ageByID, priceByID = api.GetAuctionAgeByItemID, api.GetAuctionPriceByItemID
+		api.GetAuctionAgeByItemID = function() error("age lookup failed") end
+		assert(State(e, "item:1") == "missing")
+		api.GetAuctionAgeByItemID = nil
+		assert(State(e, "item:1") == "missing", "a version without the age call")
+		api.GetAuctionAgeByItemID = ageByID
+		api.GetAuctionPriceByItemID = function() error("price lookup failed") end
+		assert(State(e, "item:1") == "missing")
+		api.GetAuctionPriceByItemID = priceByID
+		assert(State(e, "item:1") == nil)
+		-- The answer is kept for a few seconds: a tooltip does not ask again each time.
+		market.ClearCache()
+		assert(market.GetValueState("item:1") == nil)
+		e.idAsked = {}
+		assert(market.GetValueState("item:1") == nil and market.GetValueState("item:2") == nil)
+		for _, id in ipairs(e.idAsked) do assert(id == 2, "asked again: " .. id) end
+		-- Auctionator's word that its prices changed drops the kept answer and the kept prices.
+		e.ages["id:2589"], e.ages["id:10940"], e.ages["id:2770"] = 8, 8, 8
+		assert(market.GetValueState("item:1") == nil, "kept")
+		assert(market.GetPrice("item:2") == 0)
+		e.prices["item:2"] = 300
+		assert(market.GetPrice("item:2") == 0, "kept")
+		e.priceUpdate()
+		assert(market.GetPrice("item:2") == 300, "the price cache is cleared")
+		assert(market.GetValueState("item:1") == "missing")
+		-- Without that word the kept answer runs out by itself.
+		e.ages["id:2589"] = 1
+		assert(market.GetValueState("item:1") == "missing", "kept")
+		e.now = e.now + 6
+		assert(market.GetValueState("item:1") == nil)
+		-- Not asked when Auctionator is not installed.
+		e.Auctionator = nil
+		assert(State(e, "item:1") == nil, "nothing installed")
+	end
+end
+
+tests["an Auctionator that refuses the price-update registration still tells its reading"] = function()
+	local e = NewEnvironment()
+	local attempts = 0
+	e.Auctionator.API.v1.RegisterForDBUpdate = function()
+		attempts = attempts + 1
+		error("not ready")
+	end
+	e.jj.MarketEngine.Initialize()
+	assert(State(e, "item:1") == "missing")
+	SeeReferenceItems(e, 3, 1)
+	assert(State(e, "item:1") == nil)
+	assert(attempts == 1, "tried once")
+end
+
+tests["a recent scan settles a missing price only when it could have priced the item"] = function()
+	local e = NewEnvironment(true)
+	OnForeverRealm(e)
+	AddItemKinds(e)
+	e.items[PLAIN_LINK] = { id = 4567, classID = e.jj.ITEM_CLASS.WEAPON, equipSlot = "INVTYPE_WEAPON" }
+	e.items["item:1"] = { id = 1, classID = e.jj.ITEM_CLASS.TRADEGOOD }
+	e.OneForAllDB = { ahScan = { ["?-Alliance"] = { fixed = {}, var = {} } } }
+	e.MastercraftDB = { pricesUnitFixed = true, prices = { ["us-normal-Alliance"] = { items = {} } } }
+	local scan, book = e.OneForAllDB.ahScan["?-Alliance"], e.MastercraftDB.prices["us-normal-Alliance"]
+	local function Both(want, message)
+		assert(State(e, "item:1") == want and State(e, PLAIN_LINK) == want, message)
+	end
+	Both("missing", "three sources, no scan time known")
+	scan.t = e.clock - 8 * DAY
+	SeeReferenceItems(e, 5, 9)
+	Both("missing", "every known scan is old")
+	-- The gear scan holds gear only: it says nothing about a trade good.
+	scan.t = e.clock - DAY
+	local state, why = State(e, PLAIN_LINK)
+	assert(state == nil and why == "no price after a recent scan", tostring(why))
+	assert(State(e, "item:1") == "missing")
+	scan.t = e.clock - 7 * DAY
+	assert(State(e, PLAIN_LINK) == nil, "seven days is still recent")
+	-- An item whose kind the game cannot tell is not taken for gear.
+	local instant = e.C_Item.GetItemInfoInstant
+	e.C_Item.GetItemInfoInstant = function() error("no item data") end
+	Both("missing", "failing item data")
+	e.C_Item.GetItemInfoInstant = function() end
+	Both("missing", "no item data")
+	e.C_Item.GetItemInfoInstant = nil
+	Both("missing", "no item data function")
+	e.C_Item.GetItemInfoInstant = instant
+	scan.t = nil
+	-- Mastercraft scans the items on its own list: its scan time settles nothing.
+	book.lastScan, book.auctionatorAt = e.clock, e.clock
+	Both("missing", "a scan of its own list")
+	-- A whole-market scan settles every kind of item.
+	SeeReferenceItems(e, 5, 1)
+	Both(nil, "whole-market scan")
+	-- The reading of a source that is not installed is not asked.
+	e.Auctionator = nil
+	Both("missing", "not installed")
+	e.OneForAllDB, e.MastercraftDB = nil, nil
+	Both(nil, "nothing installed")
+end
+
+tests["a price source that keeps gear only leaves no other kind of item missing"] = function()
+	local e = NewEnvironment(true)
+	OnForeverRealm(e)
+	AddItemKinds(e)
+	e.items[PLAIN_LINK] = { id = 4567, classID = e.jj.ITEM_CLASS.WEAPON, equipSlot = "INVTYPE_WEAPON" }
+	e.items["item:1"] = { id = 1, classID = e.jj.ITEM_CLASS.TRADEGOOD }
+	e.Auctionator = nil
+	e.OneForAllDB = { ahScan = { ["?-Alliance"] = { fixed = {}, var = {} } } }
+	-- The gear scan alone: gear it has no price for is missing, a trade good is not.
+	assert(State(e, PLAIN_LINK) == "missing")
+	local state, why = State(e, "item:1")
+	assert(state == nil and why == "no installed price source prices this kind of item", tostring(why))
+	-- An item whose kind the game cannot tell is not taken for gear.
+	local instant = e.C_Item.GetItemInfoInstant
+	e.C_Item.GetItemInfoInstant = nil
+	assert(State(e, PLAIN_LINK) == nil)
+	e.C_Item.GetItemInfoInstant = instant
+	-- Its price for a piece of gear is read as before.
+	e.OneForAllDB.ahScan["?-Alliance"].fixed[4567] = 900
+	e.OneForAllDB.ahScan["?-Alliance"].t = e.clock - DAY
+	AssertPrice(e, PLAIN_LINK, 900, "oneforall")
+	assert(State(e, PLAIN_LINK) == "fresh")
+	-- Mastercraft prices every kind of item, so with it either can be missing.
+	e.OneForAllDB.ahScan["?-Alliance"] = { fixed = {}, var = {} }
+	e.MastercraftDB = { pricesUnitFixed = true, prices = { ["us-normal-Alliance"] = { items = {} } } }
+	assert(State(e, "item:1") == "missing" and State(e, PLAIN_LINK) == "missing")
+end
+
+tests["with the gear scan as the only price source an unpriced trade good sells without the update note"] = function()
+	local e, tip = TooltipEnvironment(true)
+	OnForeverRealm(e)
+	AddItemKinds(e)
+	e.settings.goldPerHour = 0
+	e.OneForAllDB = { ahScan = { ["?-Alliance"] = { fixed = {}, var = {} } } }
+	PutPriced(e, 1, 601)
+	e.jj.ItemEngine.RefreshSessionSettings()
+	local function Line(slot)
+		tip:SetBagItem(0, slot)
+		return tip.lines[1]
+	end
+	-- Next to a source that prices trade goods, the unpriced stack carries the note.
+	assert(Line(1) == SellLine("sell (no AH value, update AH values)"), Line(1))
+	e.Auctionator = nil
+	e.jj.MarketEngine.ClearCache()
+	assert(Line(1) == SellLine("sell (no AH value)"), Line(1))
+	assert(VisitMerchant(e) == "601")
+	assert(#ValueNotes(e) == 0)
+end
+
+tests["decision tooltips drop the update note for a missing value after a recent scan"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e, tip = TooltipEnvironment(forever)
+		AddPriceAges(e)
+		e.settings.goldPerHour = 0
+		PutPriced(e, 1, 601)
+		PutPriced(e, 2, 602, 1)
+		e.ages["item:602"] = 30
+		e.jj.ItemEngine.RefreshSessionSettings()
+		local function Line(slot)
+			tip:SetBagItem(0, slot)
+			return tip.lines[1]
+		end
+		assert(Line(1) == SellLine("sell (no AH value, update AH values)"), Line(1))
+		-- Searches change nothing; a reading of the whole market does.
+		SeeReferenceItems(e, 2, 1)
+		assert(Line(1) == SellLine("sell (no AH value, update AH values)"), Line(1))
+		SeeReferenceItems(e, 5, 1)
+		assert(Line(1) == SellLine("sell (no AH value)"), Line(1))
+		assert(Line(2) == SellLine("sell (low AH value, update AH values)"), "an old price still asks")
+		e.jj.ItemEngine.GetBagSlotDecision = function()
+			return false, "non-grey item, unknown market value", "no_data",
+				{ itemLink = "item:700", quality = 2, classID = e.jj.ITEM_CLASS.ARMOR }
+		end
+		assert(Line(1) == KeepLine("keep (unknown value)"), Line(1))
+		SeeReferenceItems(e, 5, 8)
+		assert(Line(1) == KeepLine("keep (unknown value, update AH values)"), Line(1))
+	end
+end
+
+tests["the merchant line counts a missing value only without a recent scan, and sells the same"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local function Visit(scanAge)
+			local e = NewEnvironment(forever)
+			AddPriceAges(e)
+			StockForMerchant(e)
+			e.ages["item:602"], e.ages["item:604"] = 30, 30
+			if scanAge then SeeReferenceItems(e, 5, scanAge) end
+			return VisitMerchant(e), ValueNotes(e)
+		end
+		local sold, notes = Visit(nil)
+		assert(sold == "601,602,603,605,606", sold)
+		assert(#notes == 1 and notes[1]:find(" 40 item(s) had ", 1, true), notes[1])
+		-- A recent scan: the unlisted stack still sells and is no longer counted.
+		local soldAfterScan
+		soldAfterScan, notes = Visit(1)
+		assert(soldAfterScan == sold, "the scan never changes what is sold")
+		assert(#notes == 1 and notes[1]:find(" 20 item(s) had ", 1, true), notes[1])
+		soldAfterScan, notes = Visit(8)
+		assert(soldAfterScan == sold)
+		assert(#notes == 1 and notes[1]:find(" 40 item(s) had ", 1, true), notes[1])
+	end
+end
+
+-- BootyBayBroker's table for other addons, as it publishes it: read-only, its calls
+-- reached through a metatable. e.broker.figures holds { copper, source, ageSeconds } by
+-- the argument asked with; old = true is a version with GetItemPrice and VERSION alone.
+local function AddBroker(e, old)
+	local broker = { ready = true, figures = {}, asked = {}, read = {}, registrations = 0 }
+	local api = { VERSION = 1 }
+	api.GetItemPrice = function(item)
+		broker.asked[#broker.asked + 1] = item
+		if not broker.ready then return nil end
+		local figure = broker.figures[item]
+		if not figure then return nil end
+		return figure[1], figure[2], figure[3]
+	end
+	if not old then
+		api.PricesReady = function() return broker.ready end
+		api.RegisterForPriceUpdate = function(owner, callback)
+			assert(owner == "JustJunk" and type(callback) == "function")
+			broker.registrations = broker.registrations + 1
+			broker.update = callback
+			return true
+		end
+	end
+	broker.api = api
+	e.BootyBayBrokerAPI = setmetatable({}, {
+		__index = function(_, key)
+			broker.read[key] = true
+			return api[key]
+		end,
+		__metatable = false,
+		__newindex = function() error("BootyBayBrokerAPI is read-only", 2) end,
+	})
+	e.broker = broker
+	e.jj.MarketEngine.ClearCache()
+	return broker
+end
+
+tests["BootyBayBroker is a price source through its published calls only, on either client"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e = NewEnvironment(forever)
+		local market = e.jj.MarketEngine
+		e.Auctionator = nil
+		assert(not market.IsSourceAvailable("bootybaybroker"), "absent")
+		assert(State(e, PLAIN_LINK) == nil, "nothing installed")
+		local broker = AddBroker(e)
+		-- Saved data and its addon object are there to be left alone.
+		e.BootyBayBrokerDB = setmetatable({}, { __index = function() error("saved data read") end })
+		e.LibStub = function() error("addon object asked for") end
+		market.Initialize()
+		market.Initialize()
+		assert(market.IsSourceAvailable("bootybaybroker"))
+		local status = market.GetSourceStatus()
+		assert(status.activeCount == 1 and status.sources.bootybaybroker.available)
+		-- A link is asked as the game hands it; the answer is copper, where from and how old.
+		broker.figures[PLAIN_LINK] = { 4200, "scan", 3 * DAY }
+		AssertPrice(e, PLAIN_LINK, 4200, "bootybaybroker")
+		assert(broker.asked[1] == PLAIN_LINK)
+		local state, why = State(e, PLAIN_LINK)
+		assert(state == "fresh" and why == "price is 3 days old", tostring(why))
+		broker.figures[PLAIN_LINK] = { 4200, "delivered", 7 * DAY + 1 }
+		state, why = State(e, PLAIN_LINK)
+		assert(state == "old" and why:find("7 days", 1, true), tostring(why))
+		-- An age it does not know is no age.
+		broker.figures[PLAIN_LINK] = { 4200, "delivered" }
+		state, why = State(e, PLAIN_LINK)
+		assert(state == "fresh" and why == "price age unknown", tostring(why))
+		assert(market.GetBootyBayBrokerAge(PLAIN_LINK) == nil)
+		-- A single nil: no figure for the item.
+		AssertPrice(e, "item:1", 0, "no_data")
+		assert(market.GetBootyBayBrokerPrice("item:1") == 0 and market.GetBootyBayBrokerAge("item:1") == nil)
+		assert(State(e, "item:1") == "missing")
+		-- Registered once for its updates, under JustJunk's name.
+		assert(broker.registrations == 1)
+		-- Nothing but the documented calls is read, and nothing is written.
+		for key in pairs(broker.read) do
+			assert(key == "VERSION" or key == "GetItemPrice" or key == "PricesReady" or key == "RegisterForPriceUpdate", key)
+		end
+	end
+end
+
+tests["a BootyBayBroker with GetItemPrice alone still prices"] = function()
+	local e = NewEnvironment(true)
+	local market = e.jj.MarketEngine
+	e.Auctionator = nil
+	local broker = AddBroker(e, true)
+	market.Initialize()
+	assert(market.IsSourceAvailable("bootybaybroker"))
+	broker.figures[PLAIN_LINK] = { 4200, "scan", DAY }
+	AssertPrice(e, PLAIN_LINK, 4200, "bootybaybroker")
+	assert(State(e, PLAIN_LINK) == "fresh")
+	AssertPrice(e, "item:1", 0, "no_data")
+	assert(State(e, "item:1") == "missing")
+	assert(broker.registrations == 0)
+end
+
+tests["a BootyBayBroker answer of another shape is no price and never an error"] = function()
+	local e = NewEnvironment(true)
+	local market = e.jj.MarketEngine
+	e.Auctionator = nil
+	local broker = AddBroker(e)
+	broker.api.RegisterForPriceUpdate = function()
+		broker.registrations = broker.registrations + 1
+		error("not ready")
+	end
+	for _, figure in ipairs({ { "4200", "scan", DAY }, { 0, "scan", DAY }, { -5, "scan", DAY }, { {}, "scan" } }) do
+		broker.figures[PLAIN_LINK] = figure
+		AssertPrice(e, PLAIN_LINK, 0, "no_data")
+	end
+	-- An age that is no number, or below zero, is no age.
+	for _, age in ipairs({ "old", -1, {} }) do
+		broker.figures[PLAIN_LINK] = { 4200, "scan", age }
+		AssertPrice(e, PLAIN_LINK, 4200, "bootybaybroker")
+		assert(State(e, PLAIN_LINK) == "fresh" and market.GetBootyBayBrokerAge(PLAIN_LINK) == nil)
+	end
+	assert(market.GetBootyBayBrokerPrice(nil) == 0 and market.GetBootyBayBrokerPrice(4567) == 0)
+	broker.api.GetItemPrice = function() error("not ready") end
+	AssertPrice(e, PLAIN_LINK, 0, "no_data")
+	-- A failing ready check is "not yet"; the failing registration was tried once.
+	broker.api.GetItemPrice = function() return 4200, "scan", DAY end
+	broker.api.PricesReady = function() error("not ready") end
+	market.Initialize()
+	AssertPrice(e, PLAIN_LINK, 0, "pending")
+	assert(State(e, PLAIN_LINK) == nil)
+	assert(broker.registrations == 1)
+	-- Its calls are written for version 1 of the table.
+	broker.api.PricesReady = function() return true end
+	AssertPrice(e, PLAIN_LINK, 4200, "bootybaybroker")
+	broker.api.VERSION = 2
+	market.ClearCache()
+	assert(not market.IsSourceAvailable("bootybaybroker"))
+	AssertPrice(e, PLAIN_LINK, 0, "no_data")
+	-- Globals of another kind are no source.
+	for _, other in ipairs({ "text", 7, true, {}, { VERSION = 1 }, { VERSION = 1, GetItemPrice = "soon" } }) do
+		e.BootyBayBrokerAPI = other
+		market.ClearCache()
+		assert(not market.IsSourceAvailable("bootybaybroker"))
+		assert(market.GetBootyBayBrokerPrice(PLAIN_LINK) == 0)
+	end
+end
+
+tests["BootyBayBroker has no answer until its prices are ready, and that is kept only briefly"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e = NewEnvironment(forever)
+		local market = e.jj.MarketEngine
+		e.Auctionator = nil
+		local broker = AddBroker(e)
+		local readyAsked = 0
+		broker.api.PricesReady = function()
+			readyAsked = readyAsked + 1
+			return broker.ready
+		end
+		market.Initialize()
+		broker.ready = false
+		broker.figures[PLAIN_LINK] = { 4200, "scan", DAY }
+		local price, source = market.GetPrice(PLAIN_LINK)
+		assert(price == 0 and source == "pending", tostring(source))
+		local state, why = market.GetValueState(PLAIN_LINK)
+		assert(state == nil and why == "a price source has not read its prices yet", tostring(why))
+		assert(#broker.asked == 0, "not asked before it is ready")
+		-- "Not yet" is kept for a few seconds: a tooltip and the bag markers do not ask each time.
+		local askedOnce = readyAsked
+		for _ = 1, 5 do
+			price, source = market.GetPrice(PLAIN_LINK)
+			assert(price == 0 and source == "pending")
+			assert(market.GetValueState(PLAIN_LINK) == nil)
+		end
+		assert(readyAsked == askedOnce, "asked again " .. (readyAsked - askedOnce) .. " time(s)")
+		-- Its word that prices changed ends the wait at once.
+		broker.ready = true
+		price, source = market.GetPrice(PLAIN_LINK)
+		assert(price == 0 and source == "pending", "kept until its word or a few seconds")
+		broker.update()
+		price, source = market.GetPrice(PLAIN_LINK)
+		assert(price == 4200 and source == "bootybaybroker")
+		assert(market.GetValueState(PLAIN_LINK) == "fresh")
+		-- Without that word the wait is asked about again after a few seconds.
+		broker.ready = false
+		market.ClearCache()
+		assert(select(2, market.GetPrice(PLAIN_LINK)) == "pending")
+		broker.ready = true
+		e.now = e.now + 6
+		price, source = market.GetPrice(PLAIN_LINK)
+		assert(price == 4200 and source == "bootybaybroker")
+		-- Another source's price is used meanwhile, and its lack is not "missing".
+		local other = NewEnvironment(forever)
+		local otherBroker = AddBroker(other)
+		otherBroker.ready = false
+		other.prices["item:1"] = 500
+		AssertPrice(other, "item:1", 500, "auctionator")
+		assert(State(other, "item:1") == "fresh")
+		AssertPrice(other, "item:2", 0, "pending")
+		assert(State(other, "item:2") == nil, "not missing while a source has yet to answer")
+		otherBroker.ready = true
+		AssertPrice(other, "item:2", 0, "no_data")
+		assert(State(other, "item:2") == "missing")
+	end
+end
+
+tests["a coin icon in a tooltip line counts as one character"] = function()
+	local e = NewEnvironment(false)
+	e.Load("TooltipStyle")
+	local style = e.jj.TooltipStyle
+	local gold, silver = style.COIN.g, style.COIN.s
+	assert(gold == "|A:coin-gold:0:0:2:0|a" and style.COIN.c == "|A:coin-copper:0:0:2:0|a")
+	assert(style.Width("AH +12" .. gold .. " 40" .. silver) == #"AH +12g 40s")
+	assert(style.Width("|TInterface\\Icons\\x:0|t ok") == #"x ok")
+	-- Colour-blind mode: the coins differ by colour alone, so the letters stand in, as in the game's own text.
+	assert(style.Coins() == style.COIN)
+	e.C_CVar = { GetCVarBool = function(name) return name == "colorblindMode" end }
+	assert(style.Coins().g == "g" and style.Coins().s == "s" and style.Coins().c == "c")
+	e.Load("ItemControls")
+	assert(e.jj.ItemControls.ShortReason("worth more on AH (auctionator: 20g 0s 0c, 12g 40s 7c profit after costs)") == "AH +12g 40s")
+	e.C_CVar = { GetCVarBool = function() error("no such cvar") end }
+	assert(style.Coins() == style.COIN)
+	e.C_CVar = nil
+	-- 36 visible characters with the note: both stay, though the raw text is far longer.
+	local gain = "AH +1899" .. gold
+	assert(style.Fit("keep", { gain, "update AH values" }) == "keep (" .. gain .. ", update AH values)")
+	-- Past 40 visible characters the later qualifier still goes.
+	assert(style.Fit("keep", { "a reason that is rather long", "update AH values" }) == "keep (a reason that is rather long)")
+end
+
+tests["an old price waits for a loading source, and the wait ends by itself"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e = TooltipEnvironment(forever)
+		local engine = e.jj.ItemEngine
+		AddPriceAges(e)
+		local broker = AddBroker(e)
+		e.settings.goldPerHour = 0
+		PutPriced(e, 1, 601) -- no price anywhere
+		PutPriced(e, 2, 602, 1) -- a low price, a month old
+		e.ages["item:602"] = 30
+		engine.RefreshSessionSettings()
+		local function Decide(slot)
+			e.jj.MarketEngine.ClearCache()
+			local sell, reason, source = engine.GetBagSlotDecision(0, slot)
+			return sell, reason, source
+		end
+		local sell, reason, source = Decide(2)
+		assert(sell and source == "auctionator", tostring(reason))
+
+		-- The loading source may hold a newer price: the old one decides nothing yet.
+		broker.ready = false
+		sell, reason, source = Decide(2)
+		assert(not sell and reason == "AH value loading" and source == "pending", tostring(reason))
+		e.now = e.now + 60
+		sell, reason, source = Decide(1)
+		assert(not sell and source == "pending", tostring(reason))
+
+		-- A source that never finishes is not waited for all session.
+		e.now = e.now + 61
+		sell, reason, source = Decide(2)
+		assert(sell and source == "auctionator", tostring(reason))
+		sell, reason, source = Decide(1)
+		assert(sell and source == "no_data", tostring(reason))
+
+		-- A new wait starts when it was ready in between.
+		broker.ready = true
+		Decide(1)
+		broker.ready = false
+		sell, reason, source = Decide(1)
+		assert(not sell and source == "pending", tostring(reason))
+	end
+end
+
+tests["nothing sells for want of an AH value while a price source is still loading"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e, tip = TooltipEnvironment(forever)
+		local engine = e.jj.ItemEngine
+		local broker = AddBroker(e)
+		e.settings.goldPerHour = 0
+		PutPriced(e, 1, 601) -- a stack nobody has a price for
+		PutPriced(e, 2, 602, 1) -- a low price from another source
+		PutPriced(e, 3, 603).bound = true
+		e.Put(0, 4, 604, 10) -- grey
+		PutPriced(e, 5, 605, 1000000)
+		-- White cloth boots that are no upgrade, tradeable, no price: sold as common gear.
+		PutItemOf(e, 6, 606, 4, 1, 1, 1)
+		-- The same in green: kept for want of a price, loading or not.
+		PutItemOf(e, 7, 607, 4, 1, 1, 2)
+		for _, link in ipairs({ "item:606", "item:607" }) do
+			e.items[link].equipSlot, e.items[link].level = "INVTYPE_FEET", 1
+		end
+		e.JustQuest = { GearScoring = { version = 1, EvaluateItem = function()
+			return { status = "not_upgrade", isUpgrade = false }
+		end } }
+		engine.RefreshSessionSettings()
+		local function Decide(slot)
+			local sell, reason, source, data = engine.GetBagSlotDecision(0, slot)
+			return { sell = sell, reason = reason, source = source, stale = engine.GetStaleAuctionValue(source, data) }
+		end
+		local function Line(slot)
+			tip:SetBagItem(0, slot)
+			return tip.lines[1]
+		end
+		local ready = {}
+		for slot = 1, 7 do ready[slot] = Decide(slot) end
+		assert(ready[1].sell and ready[1].reason == "no AH value, safe to sell" and ready[1].stale == "missing")
+		assert(ready[6].sell and ready[6].source == "no_data" and ready[6].stale == "missing", tostring(ready[6].reason))
+		assert(not ready[7].sell and ready[7].reason == "non-grey item, unknown market value", ready[7].reason)
+		assert(Line(1) == SellLine("sell (no AH value, update AH values)"), Line(1))
+
+		-- Still loading: what would have sold as unpriced waits, with no note to update anything.
+		broker.ready = false
+		e.jj.MarketEngine.ClearCache()
+		for _, slot in ipairs({ 1, 6 }) do
+			local got = Decide(slot)
+			assert(not got.sell and got.reason == "AH value loading" and got.source == "pending" and got.stale == nil,
+				slot .. ": " .. tostring(got.reason))
+			assert(Line(slot) == KeepLine("keep (AH value loading)"), tostring(Line(slot)))
+		end
+		-- Every other decision stands as it was.
+		for _, slot in ipairs({ 2, 3, 4, 5, 7 }) do
+			local got = Decide(slot)
+			assert(got.sell == ready[slot].sell and got.reason == ready[slot].reason,
+				slot .. ": " .. tostring(got.reason))
+		end
+		assert(Decide(7).stale == nil, "nothing to update while a source is loading")
+		assert(Line(7) == KeepLine("keep (unknown value)"), tostring(Line(7)))
+		assert(VisitMerchant(e) == "602,603,604")
+		assert(#ValueNotes(e) == 0)
+
+		-- Its prices are read and it has none for these: they sell as they did before.
+		broker.ready = true
+		broker.update()
+		for _, slot in ipairs({ 1, 6 }) do
+			local got = Decide(slot)
+			assert(got.sell and got.reason == ready[slot].reason and got.source == "no_data", slot .. ": " .. tostring(got.reason))
+		end
+		assert(VisitMerchant(e) == "601,606")
+		local notes = ValueNotes(e)
+		assert(#notes == 1 and notes[1]:find(" 21 item(s) had ", 1, true), tostring(notes[1]))
+	end
+end
+
+tests["BootyBayBroker's word that its prices changed clears the price cache and repaints the bags"] = function()
+	local e = NewEnvironment(true)
+	local market = e.jj.MarketEngine
+	e.Auctionator = nil
+	local repaints = 0
+	e.jj.BagMarkers = { UpdateAll = function() repaints = repaints + 1 end }
+	-- It can load after JustJunk has started: it is found when a price is next asked.
+	market.Initialize()
+	assert(market.GetPrice(PLAIN_LINK) == 0)
+	local broker = AddBroker(e)
+	broker.ready = false
+	assert(market.GetPrice(PLAIN_LINK) == 0)
+	assert(broker.registrations == 1 and repaints == 0)
+	broker.ready = true
+	broker.figures[PLAIN_LINK] = { 4200, "scan", DAY }
+	broker.update()
+	assert(repaints == 1)
+	assert(market.GetPrice(PLAIN_LINK) == 4200)
+	-- A kept answer stands until it says prices changed.
+	broker.figures[PLAIN_LINK] = { 9000, "scan", DAY }
+	assert(market.GetPrice(PLAIN_LINK) == 4200)
+	broker.update()
+	assert(market.GetPrice(PLAIN_LINK) == 9000 and repaints == 2)
+	assert(broker.registrations == 1, "registered once")
+	-- A repaint that fails does not reach BootyBayBroker.
+	e.jj.BagMarkers.UpdateAll = function() error("no bags") end
+	broker.update()
+	e.jj.BagMarkers = nil
+	broker.update()
+end
+
+tests["gear BootyBayBroker has no figure for by version is priced by the item's own figure, and says so"] = function()
+	local e = NewEnvironment(true)
+	local market = e.jj.MarketEngine
+	e.Auctionator = nil
+	local broker = AddBroker(e)
+	-- This version has a figure of its own: that one, and the item ID is not asked.
+	broker.figures[EAGLE_LINK] = { 2400, "scan", DAY }
+	broker.figures[15223] = { 700, "delivered", 2 * DAY }
+	AssertPrice(e, EAGLE_LINK, 2400, "bootybaybroker")
+	local state, why = State(e, EAGLE_LINK)
+	assert(state == "fresh" and why == "price is 1 days old", tostring(why))
+	for _, asked in ipairs(broker.asked) do assert(asked == EAGLE_LINK, tostring(asked)) end
+	-- No figure for this version: the item's own, across its versions, with its own age.
+	broker.figures[EAGLE_LINK] = nil
+	AssertPrice(e, EAGLE_LINK, 700, "bootybaybroker")
+	local price, note = market.GetBootyBayBrokerPrice(EAGLE_LINK)
+	assert(price == 700 and note == "the item's own figure, not this version's", tostring(note))
+	state, why = State(e, EAGLE_LINK)
+	assert(state == "fresh" and why == "price is 2 days old, the item's own figure, not this version's", tostring(why))
+	broker.figures[15223] = { 700, "delivered", 9 * DAY }
+	assert(State(e, EAGLE_LINK) == "old")
+	-- A random suffix names a version as bonus IDs do.
+	broker.figures[9845] = { 310, "scan" }
+	AssertPrice(e, BEAR_LINK, 310, "bootybaybroker")
+	state, why = State(e, BEAR_LINK)
+	assert(state == "fresh" and why == "price age unknown, the item's own figure, not this version's", tostring(why))
+	-- A link that names no version is answered as its item ID is: not asked twice.
+	broker.asked = {}
+	broker.figures[4567] = { 55, "scan", DAY }
+	AssertPrice(e, PLAIN_LINK, 0, "no_data")
+	assert(#broker.asked == 1 and broker.asked[1] == PLAIN_LINK)
+	price, note = market.GetBootyBayBrokerPrice(PLAIN_LINK)
+	assert(price == 0 and note == nil)
+end
+
+tests["BootyBayBroker is asked last, first when preferred, and its fresh price beats an old one"] = function()
+	local e = NewEnvironment(true)
+	OnForeverRealm(e)
+	AddPriceAges(e)
+	local broker = AddBroker(e)
+	e.OneForAllDB = { ahScan = { ["?-Alliance"] = OneForAllScan(e) } }
+	e.MastercraftDB = { pricesUnitFixed = true, prices = { ["us-normal-Alliance"] = { items = {
+		[4567] = { p = 800, t = e.clock - DAY },
+	} } } }
+	broker.figures[PLAIN_LINK] = { 4200, "scan", DAY }
+	e.prices[PLAIN_LINK] = 1000
+	AssertPrice(e, PLAIN_LINK, 1000, "auctionator")
+	e.prices[PLAIN_LINK] = nil
+	AssertPrice(e, PLAIN_LINK, 900, "oneforall")
+	e.OneForAllDB = nil
+	AssertPrice(e, PLAIN_LINK, 800, "mastercraft")
+	e.MastercraftDB.prices["us-normal-Alliance"].items[4567].gone = true
+	AssertPrice(e, PLAIN_LINK, 4200, "bootybaybroker")
+	e.MastercraftDB = nil
+	AssertPrice(e, PLAIN_LINK, 4200, "bootybaybroker")
+	e.prices[PLAIN_LINK] = 1000
+	AssertPrice(e, PLAIN_LINK, 4200, "bootybaybroker", "bootybaybroker")
+	for _, preferred in ipairs({ "tsm", "auctionator", "oribos", "oneforall", "mastercraft" }) do
+		AssertPrice(e, PLAIN_LINK, 1000, "auctionator", preferred)
+	end
+	e.ages[PLAIN_LINK] = 30
+	AssertPrice(e, PLAIN_LINK, 4200, "bootybaybroker")
+	broker.figures[PLAIN_LINK] = { 4200, "scan", 30 * DAY }
+	AssertPrice(e, PLAIN_LINK, 1000, "auctionator")
+	AssertPrice(e, PLAIN_LINK, 4200, "bootybaybroker", "bootybaybroker")
+end
+
+tests["a recent delivered BootyBayBroker reading settles a missing price for any item"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e = NewEnvironment(forever)
+		local market = e.jj.MarketEngine
+		local broker = AddBroker(e)
+		assert(State(e, "item:1") == "missing", "no reading known")
+		-- A commodity that is always traded has a delivered figure a few days old.
+		broker.figures[2589] = { 40, "delivered", 2 * DAY }
+		local state, why = State(e, "item:1")
+		assert(state == nil and why == "no price after a recent scan", tostring(why))
+		assert(State(e, PLAIN_LINK) == nil, "every kind of item")
+		broker.figures[2589] = { 40, "delivered", 7 * DAY }
+		assert(State(e, "item:1") == nil, "seven days is still recent")
+		-- The next of the few is asked where the first tells nothing.
+		for _, figure in ipairs({ { 40, "delivered", 8 * DAY }, { 40, "delivered" }, { 40, "scan", DAY },
+			{ 40, "delivered", "new" }, { 40, "delivered", -1 }, { "40", "delivered", DAY } }) do
+			broker.figures[2589] = figure
+			broker.figures[10940] = nil
+			assert(State(e, "item:1") == "missing", tostring(figure[3]))
+			broker.figures[10940] = { 90, "delivered", DAY }
+			assert(State(e, "item:1") == nil, tostring(figure[3]))
+		end
+		-- The answer is kept for a few seconds: a tooltip does not ask for it each time.
+		broker.figures[2589], broker.figures[10940] = { 40, "delivered", DAY }, nil
+		market.ClearCache()
+		assert(market.GetValueState("item:1") == nil)
+		broker.asked = {}
+		assert(market.GetValueState("item:1") == nil and market.GetValueState("item:2") == nil)
+		for _, asked in ipairs(broker.asked) do assert(asked ~= 2589, "asked again") end
+		-- A failing call tells nothing.
+		broker.api.GetItemPrice = function() error("not ready") end
+		assert(State(e, "item:1") == "missing")
+		-- It is not asked when it is not installed.
+		e.BootyBayBrokerAPI = nil
+		assert(State(e, "item:1") == "missing")
+		e.Auctionator = nil
+		assert(State(e, "item:1") == nil, "nothing installed")
+	end
+end
+
+tests["the tooltip note and the merchant line follow BootyBayBroker like any other source"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e, tip = TooltipEnvironment(forever)
+		e.Auctionator = nil
+		local broker = AddBroker(e)
+		e.settings.goldPerHour = 0
+		PutPriced(e, 1, 601)
+		PutPriced(e, 2, 602)
+		broker.figures["item:602"] = { 1, "scan", 30 * DAY }
+		e.jj.ItemEngine.RefreshSessionSettings()
+		local function Line(slot)
+			tip:SetBagItem(0, slot)
+			return tip.lines[1]
+		end
+		assert(Line(1) == SellLine("sell (no AH value, update AH values)"), Line(1))
+		assert(Line(2) == SellLine("sell (low AH value, update AH values)"), Line(2))
+		-- Not ready: nothing sells for want of a value it may still have, and no note.
+		broker.ready = false
+		e.jj.MarketEngine.ClearCache()
+		assert(Line(1) == KeepLine("keep (AH value loading)"), Line(1))
+		assert(Line(2) == KeepLine("keep (AH value loading)"), Line(2))
+		-- Ready, with a recent delivered reading: the unlisted item is no longer flagged.
+		broker.ready = true
+		broker.figures[2589] = { 40, "delivered", DAY }
+		e.jj.MarketEngine.ClearCache()
+		assert(Line(1) == SellLine("sell (no AH value)"), Line(1))
+		assert(Line(2) == SellLine("sell (low AH value, update AH values)"), Line(2))
+		local sold = VisitMerchant(e)
+		assert(sold == "601,602", sold)
+		local notes = ValueNotes(e)
+		assert(#notes == 1 and notes[1]:find(" 20 item(s) had ", 1, true), notes[1])
+		for _, message in ipairs(e.messages) do
+			assert(not tostring(message):find("BootyBayBroker", 1, true), "names no addon: " .. tostring(message))
+		end
+	end
+end
+
+tests["the price source setting offers every price source"] = function()
+	local e = NewEnvironment(true)
+	LoadRealConfig(e)
+	local option = e.jj.ConfigUI.CreateSellingOptions().args.behavior.args.preferredPricingSource
+	for _, id in ipairs({ "auto", "tsm", "auctionator", "oribos", "oneforall", "mastercraft", "bootybaybroker" }) do
+		assert(type(option.values[id]) == "string", id)
+	end
+	option.set({}, "bootybaybroker")
+	assert(e.settings.preferredPricingSource == "bootybaybroker" and option.get() == "bootybaybroker")
+	-- /jj status and /jj inspect pricing list each of them.
+	e.messages = {}
+	e.SlashCmdList.JUSTJUNK("status")
+	e.SlashCmdList.JUSTJUNK("inspect pricing " .. PLAIN_LINK)
+	local shown = {}
+	for index, message in ipairs(e.messages) do shown[index] = tostring(message) end
+	local text = table.concat(shown, "\n")
+	for _, name in ipairs({ "TSM", "Auctionator", "Oribos Exchange", "OneForAll", "Mastercraft", "BootyBayBroker" }) do
+		local _, count = text:gsub(name .. ": ", "")
+		assert(count >= 2, name .. " listed " .. count .. " time(s)")
 	end
 end
 

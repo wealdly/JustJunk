@@ -31,8 +31,8 @@ version, dependencies and load order; do not duplicate changing inventories here
 - Never name a third-party addon as the cause of a bug, for comparison or in compatibility
   notes; describe the behavior. Exceptions are functional integrations the code reads by name,
   which may be named in code and credited in the README: TSM, Auctionator, Oribos Exchange,
-  Pawn, Ace3/LibStub and the QuestieDB item database (`LibQuestieDB`). Exact identifiers such as
-  TOC `OptionalDeps` and `_G.JustGear` are fine.
+  OneForAll, Mastercraft, BootyBayBroker, Pawn, Ace3/LibStub and the QuestieDB item database
+  (`LibQuestieDB`). Exact identifiers such as TOC `OptionalDeps` and `_G.JustGear` are fine.
 - No em dashes in project files (LICENSE is verbatim and exempt). Use a hyphen, colon, comma or
   a new sentence.
 

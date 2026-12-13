@@ -11,8 +11,10 @@ because JustJunk runs without JustGear. Not yet checked in game: see the end of 
 `JustJunk sell (low AH value)`, `JustJunk keep (Tailoring material)`.
 
 - **Tag**: `JustJunk` in `#00ccff`, no colon, one space after it. Pawn's lines read `Scale:`.
-- **Verdict** first, in lower case: `sell` or `keep`. One reason at most, in brackets, 2-4 words.
-- At most one line per item, no icon, no spacer, no auction value. Added with
+- **Verdict** first, in lower case: `sell` or `keep`. One reason at most, in brackets, 2-4 words,
+  then at most the one note `update AH values` (see [Words](#words)) in the same brackets.
+- At most one line per item, no spacer. The only icons are the coins in an auction gain
+  (`AH +12 40`, see [Words](#words)); no other auction value is shown. Added with
   `AddLine(..., true)` so a long profession name wraps instead of widening the tooltip. The text
   after the tag aims for 40 characters (`TooltipStyle.Fit`): the first qualifier always stays, a
   later one only while the text still fits, and wrapping catches the rest.
@@ -24,7 +26,9 @@ because JustJunk runs without JustGear. Not yet checked in game: see the end of 
 | `#ff6666` | `sell`: JustJunk will sell it |
 | `#ffffff` | `keep`, with a reason worth saying |
 
-The word carries the meaning too. Chat keeps its own colours.
+The word carries the meaning too. Chat keeps its own colours. The `update AH values` note has no
+colour of its own: it takes its verdict's colour, since JustJunk's palette has no attention colour
+(JustGear's `your call` colour is not copied here).
 
 ## When there is a line
 
@@ -49,7 +53,7 @@ Sell: `no AH value`, `low AH value`, `already known`, `marked to sell`, `can't u
 `can't use yet`, `no upgrade`, `wrong armor type`, `low item level`; a soulbound sale is a bare
 `sell`.
 
-Keep: `unknown value`, `worth auctioning`, `above sell quality`, `<category> selling off`
+Keep: `unknown value`, `AH value loading`, `AH +12 40` with the game's gold and silver coin icons after the numbers (what auctioning gains over vendoring after costs; copper is dropped once there is silver, silver from 100 gold up; an icon counts as one character for the 40-character rule; in colour-blind mode the letters g, s, c replace the icons, since the coins differ by colour alone; `worth auctioning` only if the amount is unreadable), `above sell quality`, `<category> selling off`
 (`junk selling off` for greys), `not learned`, `marked to keep`, `collectible`, `housing`,
 `crafting material`, `<Profession> material`, `<Profession> tool`, `for your class`,
 `decipherable`, `soulbound consumable`, `buff food`, `buff item`, `healing item`, `recovery food`,
@@ -57,6 +61,24 @@ Keep: `unknown value`, `worth auctioning`, `above sell quality`, `<category> sel
 `class reagent`, `essential item`, `currency`, `for your alts`. Gear keeps with no JustGear line:
 `upgrade`, `upgrade, once usable`, `your call` (the scorer can't value an effect),
 `near your item level` (Retail).
+
+Note: `update AH values`, after the reason, when the verdict rested on an auction value that is
+missing (a price source that prices this kind of item is installed, none has a price, and no
+reading of the last 7 days would have priced the item) or old (the source says the price is more than 7 days old,
+`MarketEngine.OLD_PRICE_DAYS`, or that the item was no longer listed); see
+[API.md](API.md#consumed-auction-prices-and-their-age). It only joins a line that already shows:
+`sell (no AH value, update AH values)`, `keep (unknown value, update AH values)`. Never on
+soulbound items, greys, manual overrides or any verdict made without a price, never when no
+price source is installed, never while a price source is still reading its prices, and never for
+a missing value after a recent scan: the item was not
+listed, the line stays `sell (no AH value)` or `keep (unknown value)`, and scanning again would
+not change it. Where reason and note together pass 40 characters
+(`wrong armor type`) the note stays and the reason goes, `keep (update AH values)`: the note is the
+part the player can act on. The words name no price addon.
+
+`AH value loading` is a keep of its own: a price source is installed and has not read its prices
+yet, and the item would otherwise sell for having no AH value. It is kept until the answer is in,
+then decided as usual. The note never joins it: `keep (AH value loading)`, 23 characters.
 
 One word for one fact, shared with JustGear: `no upgrade`, `your call`, `once usable`. US spelling
 (armor, gray in prose). No em dashes.
@@ -70,7 +92,11 @@ junk into your bags.` in white, wrapped.
 
 ## Not yet checked in game
 
-`#ff6666` next to the game's red requirement text, the cyan tag next to Pawn's pastel-blue scale
+The `update AH values` note, the merchant chat line that counts such sales and the
+`AH value loading` keep. The coin icons in an auction gain: their size and height against the text
+(checked against the UI source of both clients only) and the g, s, c letters that replace them in
+colour-blind mode. `#ff6666` next to
+the game's red requirement text, the cyan tag next to Pawn's pastel-blue scale
 names, the order of JustJunk's line against JustGear's and Pawn's, and a colour-blind simulation.
 On Retail, JustJunk's gear rule reads JustGear's verdict while JustGear is the scorer (see
 [API.md](API.md#retail)), so its sale should no longer contradict JustGear's upgrade line; with Pawn

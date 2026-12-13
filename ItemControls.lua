@@ -9,7 +9,8 @@
 -- means JustJunk won't sell the item. Greys (the game already marks them),
 -- keeps the game's own tooltip explains (Soulbound, Quest Item, refund timers)
 -- and internal reasons get no line. Gear that JustGear's line already explains
--- is left to it. TooltipStyle.lua sets the look.
+-- is left to it. A verdict that rested on a missing or old auction value adds
+-- "update AH values". TooltipStyle.lua sets the look.
 -- Engine reasons are written for /jj inspect; only the ones that tell the
 -- player something become a qualifier here.
 ----------------------------------------------------------------------
@@ -31,6 +32,7 @@ local REASON_TEXT = {
 	["quest loot replacement"] = false,
 	-- keep
 	["non-grey item, unknown market value"] = "unknown value",
+	["AH value loading"] = "AH value loading",
 	["grey selling disabled"] = "junk selling off",
 	["unknown recipe"] = "not learned",
 	["manually kept"] = "marked to keep",
@@ -64,7 +66,6 @@ local REASON_TEXT = {
 -- Reasons carrying details (numbers, names): first match wins. A replacement may
 -- use the pattern's capture as %1.
 local REASON_PATTERNS = {
-	{ "^worth more on AH", "worth auctioning" },
 	{ "^quality too high", "above sell quality" },
 	{ "^(.+) selling disabled$", "%1 selling off" },
 	{ "^crafting material %((.+)%)$", "%1 material" },
@@ -129,6 +130,9 @@ local NOT_YOUR_CALL = {
 	["no verdict"] = true,
 }
 
+-- Added to a line whose verdict rested on an auction value that is missing or old.
+local UPDATE_VALUES_TEXT = "update AH values"
+
 -- Grey sales: the game's grey item name already says junk.
 local GREY_SALE = {
 	["grey item, safe to sell"] = true,
@@ -164,6 +168,30 @@ local function MatchPatterns(patterns, reason)
 end
 
 -- The short reason (or false for none) and whether it comes from the gear rules.
+-- What auctioning gains over vendoring, after costs: "AH +12 40" with the game's
+-- coin icons. Copper is dropped once there is silver, and silver from 100g up, to
+-- keep the line short.
+local function AuctionGain(reason)
+	if not reason:find("^worth more on AH") then return nil end
+	local profit = reason:match(", ([^,]-) profit after costs%)$")
+	local gold = profit and tonumber(profit:match("(%d+)g"))
+	local silver = profit and tonumber(profit:match("(%d+)s"))
+	local copper = profit and tonumber(profit:match("(%d+)c"))
+	local coin = JustJunk.TooltipStyle.Coins()
+	local amount
+	if gold and gold >= 100 then
+		amount = gold .. coin.g
+	elseif gold and gold > 0 then
+		amount = gold .. coin.g
+		if silver and silver > 0 then amount = amount .. " " .. silver .. coin.s end
+	elseif silver and silver > 0 then
+		amount = silver .. coin.s
+	elseif copper and copper > 0 then
+		amount = copper .. coin.c
+	end
+	return amount and ("AH +" .. amount) or "worth auctioning"
+end
+
 local function Classify(reason)
 	local text = REASON_TEXT[reason]
 	if text ~= nil then return text, false end
@@ -178,7 +206,7 @@ local function Classify(reason)
 	end
 	text = MatchPatterns(GEAR_PATTERNS, reason)
 	if text then return text, true end
-	return MatchPatterns(REASON_PATTERNS, reason) or false, false
+	return AuctionGain(reason) or MatchPatterns(REASON_PATTERNS, reason) or false, false
 end
 
 -- The short reason for a tooltip, or nil for none.
@@ -210,7 +238,7 @@ function JustJunk.ItemControls.AppendDecisionTooltip(tooltip, bag, slot)
 		or JustJunk.ConfigModule.Get(nil, "enabled") ~= true
 		or JustJunk.ConfigModule.Get("merchant", "showDecisionTooltips") == false
 		or tooltip.justJunkDecisionShown then return end
-	local ok, shouldSell, reason, _, data = pcall(JustJunk.ItemEngine.GetBagSlotDecision, bag, slot)
+	local ok, shouldSell, reason, source, data = pcall(JustJunk.ItemEngine.GetBagSlotDecision, bag, slot)
 	if not ok then
 		JustJunk.Utils.Debug("Tooltip", "Decision failed: " .. tostring(shouldSell))
 		return
@@ -235,7 +263,18 @@ function JustJunk.ItemControls.AppendDecisionTooltip(tooltip, bag, slot)
 	end
 	if not (shouldSell or text) then return end
 	local hexKey = shouldSell and "sell" or "keep"
-	local body = TooltipStyle.Fit(hexKey, { text or nil })
+	local quals = { text or nil }
+	-- Under pcall like the decision: a failed lookup must not cost the line itself.
+	local staleOk, stale = pcall(JustJunk.ItemEngine.GetStaleAuctionValue, source, data)
+	if staleOk and stale then
+		-- The note is the part the player can act on: where reason and note
+		-- together pass the fit limit, the note stays and the reason goes.
+		if text and #TooltipStyle.Fit(hexKey, { text, UPDATE_VALUES_TEXT }) == #TooltipStyle.Fit(hexKey, quals) then
+			quals = {}
+		end
+		quals[#quals + 1] = UPDATE_VALUES_TEXT
+	end
+	local body = TooltipStyle.Fit(hexKey, quals)
 	local r, g, b = TooltipStyle.RGB(hexKey)
 	-- Wrapped as a safety net: a long profession name would otherwise widen the tooltip.
 	tooltip:AddLine(TooltipStyle.Line(body, hexKey), r, g, b, true)

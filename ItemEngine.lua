@@ -108,7 +108,7 @@ local function BuildSessionProtectedBags()
 end
 
 local function NewSessionReport()
-	return { soldCount = 0, totalValue = 0, qualities = {}, sources = {} }
+	return { soldCount = 0, totalValue = 0, staleValueCount = 0, qualities = {}, sources = {} }
 end
 
 local function EnsureSessionReport()
@@ -268,11 +268,31 @@ end
 -- per-item loop, and bag markers).
 local function ShouldSellGreys() return SessionBool("sellGreyJunk") end
 
+-- "missing" or "old" (then why) when a decision rested on an auction value the
+-- player could refresh, else nil. priceSource is what the decision returned: only
+-- CheckAuctionValue reports "no_data" or a pricing source, and never for a bound
+-- item, so soulbound items and decisions made without a price give nil. So does
+-- "pending": a price source still reading its prices leaves nothing to refresh.
+function JustJunk.ItemEngine.GetStaleAuctionValue(priceSource, itemData)
+	if not itemData or not itemData.itemLink or itemData.quality == 0 then return nil end
+	if priceSource ~= "no_data" and not JustJunk.MarketEngine.IsSourceAvailable(priceSource) then
+		return nil
+	end
+
+	local preferred = sessionSettings and sessionSettings.preferredPricingSource or JustJunk.ConfigModule.Get("merchant", "preferredPricingSource")
+	local state, why = JustJunk.MarketEngine.GetValueState(itemData.itemLink, preferred)
+	if state == "missing" or state == "old" then return state, why end
+	return nil
+end
+
 local function AddSaleToReport(itemData, priceSource)
 	if not itemData then return end
 
 	local report = EnsureSessionReport()
 	local stackCount = itemData.stackCount or 1
+	if JustJunk.ItemEngine.GetStaleAuctionValue(priceSource, itemData) then
+		report.staleValueCount = report.staleValueCount + stackCount
+	end
 	local value = (itemData.vendorPrice or 0) * stackCount
 	local quality = itemData.quality or 0
 	local sourceKey = priceSource or "unknown"
@@ -1321,29 +1341,36 @@ local function CheckAuctionValue(itemData, keepAbove, valuePerSlot)
 		if itemData.quality == 0 then
 			return true, "grey item, safe to sell", source or "no_data"
 		end
-		-- Stackable commodities with no findable price aren't worth a bag slot.
+		local unpricedSale
 		if valuePerSlot then
-			return true, "no AH value, safe to sell", source or "no_data"
-		end
-		-- Common or uncommon gear this class can never use has no reason to stay
-		-- for want of a price: sold. Rarer pieces may carry auction value we can't
-		-- see, so they fall through to "keep when uncertain" below.
-		-- (The armor-type rule is Retail's: on WoW Forever a warrior may wear cloth.)
-		if itemData.quality <= 2 and (IsUnusableGear(itemData)
+			-- Stackable commodities with no findable price aren't worth a bag slot.
+			unpricedSale = "no AH value, safe to sell"
+		elseif itemData.quality <= 2 and (IsUnusableGear(itemData)
 			or (not JustJunk.IS_FOREVER and IsWrongArmorTypeForClass(itemData))) then
-			return true, "unpriced gear you can't use", source or "no_data"
+			-- Common or uncommon gear this class can never use has no reason to stay
+			-- for want of a price: sold. Rarer pieces may carry auction value we can't
+			-- see, so they fall through to "keep when uncertain" below.
+			-- (The armor-type rule is Retail's: on WoW Forever a warrior may wear cloth.)
+			unpricedSale = "unpriced gear you can't use"
+		elseif itemData.quality == 1 then
+			-- White gear that reached here is already confirmed not an upgrade, and
+			-- nobody lists it: common gear has no hidden auction value worth guarding.
+			unpricedSale = "common gear with no AH listing"
 		end
-		-- White gear that reached here is already confirmed not an upgrade, and
-		-- nobody lists it: common gear has no hidden auction value worth guarding.
-		if itemData.quality == 1 then
-			return true, "common gear with no AH listing", source or "no_data"
+		if not unpricedSale then
+			-- Uncommon and better gear with no market data is kept: it may carry auction value we
+			-- can't see, so "keep when uncertain" applies. Off-type
+			-- gear is still cleared when soulbound (returned above as bound) or when a
+			-- known price is below the threshold; a tradeable piece of unknown worth is
+			-- not vendored on a guess.
+			return false, "non-grey item, unknown market value", source or "no_data"
 		end
-		-- Uncommon and better gear with no market data is kept: it may carry auction value we
-		-- can't see, so "keep when uncertain" applies. Off-type
-		-- gear is still cleared when soulbound (returned above as bound) or when a
-		-- known price is below the threshold; a tradeable piece of unknown worth is
-		-- not vendored on a guess.
-		return false, "non-grey item, unknown market value", source or "no_data"
+		-- A price source that is still reading its prices may yet have one: "no AH
+		-- value" is not known until it answers, so nothing is sold on it meanwhile.
+		if source == "pending" then
+			return false, "AH value loading", source
+		end
+		return true, unpricedSale, source or "no_data"
 	end
 
 	-- Stackable commodities are judged by the value of the slot they occupy (see
@@ -1490,7 +1517,8 @@ local function EvaluateCategory(itemData, rule)
 	end
 
 	local shouldSell, reason, source = CheckAuctionValue(itemData, categorySettings.keepAbove, rule.valuePerSlot)
-	if not shouldSell then return false, reason end
+	-- The source goes back with a keep too: GetStaleAuctionValue reads it.
+	if not shouldSell then return false, reason, source end
 
 	return true, decidingReason or reason or rule.passReason, source
 end

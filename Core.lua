@@ -294,6 +294,9 @@ local function PrintSaleSummary()
 		and JustJunk.ItemEngine.GetSellSessionReport()
 	if report and report.soldCount and report.soldCount > 0 then
 		JustJunk.Utils.Print("Sold " .. report.soldCount .. " item(s) for " .. JustJunk.Utils.FormatMoney(report.totalValue or 0))
+		if (report.staleValueCount or 0) > 0 then
+			JustJunk.Utils.Print(report.staleValueCount .. " item(s) had missing or old AH values. Update AH values for better decisions.")
+		end
 		saleSummaryPrinted = true
 	end
 end

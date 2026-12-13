@@ -13,6 +13,7 @@ order live in [JustJunk.toc](../JustJunk.toc); defaults live in
 | Shared Retail/Forever rules and client differences | [CLIENT_COMPAT.md](CLIENT_COMPAT.md#rules) |
 | Gear scoring read from JustGear, scoring events, Pawn on Retail | [API.md](API.md#consumed-gear-scoring-wow-forever-only) |
 | Functions JustLoot calls (Make Room handoff, loot priority) | [API.md](API.md#exposed-loot-handoff-read-by-justloot) |
+| Auction price sources, their order, price age and scan recency | [API.md](API.md#consumed-auction-prices-and-their-age) |
 | Offline tests | [DEV_TOOLING.md](DEV_TOOLING.md#tests) |
 | Lua static checks | [DEV_TOOLING.md](DEV_TOOLING.md#lua-static-analysis) |
 | Runtime test sync | [DEV_TOOLING.md](DEV_TOOLING.md#runtime-test-sync) |

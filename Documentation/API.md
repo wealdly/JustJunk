@@ -62,6 +62,174 @@ Class rules (gear the class can never use, wrong armor type) decide first. Then
 A sellable verdict still goes through `CheckAuctionValue`, so an unpriced tradeable green rated
 `not_upgrade` is kept as unknown market value. `/jj status` does not report JustGear on Retail.
 
+## Consumed: auction prices and their age
+
+`JustJunk.MarketEngine.GetPrice(itemLink, preferredSource)` ([MarketEngine.lua](../MarketEngine.lua))
+asks its sources in order and returns a price above zero with its source ID, or `0, "no_data"`
+(or `0, "pending"`, see below).
+The order is TSM, Auctionator, Oribos Exchange, OneForAll, Mastercraft, BootyBayBroker (source IDs
+`tsm`, `auctionator`, `oribos`, `oneforall`, `mastercraft`, `bootybaybroker`); a preferred source
+(`merchant.preferredPricingSource`) moves to the front. Two rules sit on top of the order:
+
+- With no preferred source (`auto` or nil), gear whose very random-bonus variant has a price in
+  the OneForAll scan asks OneForAll first: it is the only source with a saved price per variant.
+- Fresh first: walking the order, the first fresh price wins, whichever source has it. A price is
+  old when its source reports an age above `OLD_PRICE_DAYS`, or marks it old itself (see
+  Mastercraft below); a source that cannot report an age is fresh. When no source has a fresh
+  price, the first price in order is returned and its state is `"old"`. With one price source
+  installed nothing changes: its price is returned whatever its age.
+
+A source that is installed but has not read its prices yet (BootyBayBroker before its
+`PricesReady()`) is skipped: it has no answer, which is not "no price". Another source's fresh
+price is used meanwhile. If none has one (no price, or only an old one, which the loading source
+might replace), `GetPrice` returns `0, "pending"` instead of `0, "no_data"`. A source is waited
+for at most 120 seconds from when it was first seen not ready (`PENDING_MAX`); after that it
+counts as having no price until it is ready, so a source that never finishes does not hold
+decisions for the session. That
+answer is kept for 5 seconds (`PENDING_TTL`), so tooltips and bag markers do not ask every source
+each time; `MarketEngine.ClearCache()`, which BootyBayBroker's price-update callback calls, ends
+the wait at once.
+
+`CheckAuctionValue` in [ItemEngine.lua](../ItemEngine.lua) sells nothing on `"pending"`. The three
+sales it makes for want of a price (`no AH value, safe to sell` for a stack,
+`unpriced gear you can't use`, `common gear with no AH listing`) become the keep
+`AH value loading` with price source `"pending"`; they are made as before once the source has
+answered and still has no price. Greys, bound items, items another source prices and the keep
+`non-grey item, unknown market value` are decided as they are without the waiting source. Callers
+that read only the price (Make Room, loot priority) get 0, as for any unpriced item. Not checked
+in game.
+
+`JustJunk.MarketEngine.GetValueState(itemLink, preferredSource)` returns how far that price can be
+trusted, then why:
+
+| State | Meaning |
+|---|---|
+| `"fresh"` | A source has a price and does not call it old, or cannot report an age |
+| `"old"` | The source reports an age above `MarketEngine.OLD_PRICE_DAYS` (7) days, or marks the price old itself |
+| `"missing"` | A price source that prices this kind of item is installed, none has a price, and no reading of the last `OLD_PRICE_DAYS` days would have priced the item (see [Scan recency](#scan-recency)). OneForAll prices weapons and armor only (`gearOnly`; `C_Item.GetItemInfoInstant` gives an equip location and item class Weapon or Armor), so by itself it leaves no other kind of item missing. Every other source counts for every item |
+| `nil` | No price source is installed (`"no price source installed"`), or none that prices this kind of item (`"no installed price source prices this kind of item"`); or one has not read its prices yet (`"a price source has not read its prices yet"`, where `GetPrice` answered `"pending"`); or a recent reading would have priced the item and it was not listed (`"no price after a recent scan"`): nothing the player could update |
+
+Age comes only from functions read in the installed addons' source on 2026-12-13, each behind
+`rawget`, a type check and `pcall`. A missing function, an error or a non-number is "no age", and
+no age means fresh:
+
+| Source | Age read | Notes |
+|---|---|---|
+| Auctionator | `Auctionator.API.v1.GetAuctionAgeByItemLink(callerID, itemLink)`, or `GetAuctionAgeByItemID(callerID, itemID)` when the price was found by item ID | Days since the item was last seen in a scan. Returns nil when its price history holds no day for the item, which reads as fresh. Same file on Retail and WoW Forever |
+| Oribos Exchange | `age` field of `OEMarketInfo(itemLink, {})`, in seconds | Age of the whole bundled data set, not of the one item (its per-item `days` field is not read). Installed on Retail only |
+| TSM | none | `TSM_API` is read for `GetCustomPriceValue`, `ToItemString` and `GetPriceSourceKeys` only; TSM is not installed on either client here, so no age function could be checked. Always fresh |
+| OneForAll | `t` of the saved scan | One time for the whole scan of that auction house |
+| Mastercraft | `t` of the item's saved entry | When its own scan last saw the item listed. An entry marked `gone` is old whatever its `t` |
+| BootyBayBroker | third answer of `BootyBayBrokerAPI.GetItemPrice(item)`, in seconds | nil where it does not know the age, which reads as fresh |
+
+### Saved scans read on WoW Forever
+
+OneForAll and Mastercraft have no public price function (their source was read on 2026-12-13), so
+their saved variables are read: read-only, `rawget` and a type check at every level, by key only
+(no walk over their tables). Any other shape is no price. Neither is asked on Retail, where
+neither global exists.
+
+| Source | Counts as installed | Price |
+|---|---|---|
+| OneForAll | `OneForAllDB.ahScan` is a table | `OneForAllDB.ahScan[key].var[variantKey]`, else `.fixed[itemID]`. Bind on Equip gear only; its `fav` lists are not prices. The scan's time is `.t` |
+| Mastercraft | `MastercraftDB.pricesUnitFixed == true` and `MastercraftDB.prices` is a table | `MastercraftDB.prices[key].items[itemID].p` (copper per unit) when the entry has a numeric `t`. An entry marked `gone` (none listed at its last reading; any value but nil and false, as Mastercraft reads it) still gives its last price as a last-known value, and that price is always old: any fresh price from another source beats it, and alone it gets the update note. Its per-variant `versions` and its `priceBasis` average are not read, nor are `lastScan` and `auctionatorAt` |
+
+Keys are rebuilt as each addon builds them, and tested against keys and links from real saved data:
+
+- OneForAll (`realmKey()` in its `AHScan.lua`): `GetNormalizedRealmName()`, or `GetRealmName()`
+  when that gives nil, then `"?"` when the result is empty, `-`, `UnitFactionGroup("player")` or
+  `"?"`. On WoW Forever the saved keys seen are `"?-Alliance"` and `"?-Horde"`.
+- OneForAll variant key (`AS.Variant`): the item string with enchant, gems, unique ID, level and
+  spec blanked, cut after the bonus IDs, for example `item:15223::::::::::::1:12729`.
+- Mastercraft (`ns.ServerFaction()`): its `ServerOf(GetRealmName())`, `-`, the faction.
+  `ServerOf` turns `CAMWOW US1 Realm 7 PvE` into `us-normal` (numbered realms of one region and
+  ruleset share an auction house); the pattern and its two tables are copied in
+  [MarketEngine.lua](../MarketEngine.lua). When `GetRealmName()` gives an empty name Mastercraft
+  guesses the server from its own records; JustJunk does not, and reads no price then.
+
+Public functions are preferred should they appear, each under `pcall`; none exists today, so their
+signatures are an assumption to confirm with the authors: `OneForAll_API.GetAuctionPrice(itemLink)`
+returning copper and `OneForAll_API.GetAuctionScanAge()` returning seconds;
+`Mastercraft_API.GetPrice(itemID)` returning copper and the time seen (a price without a time seen
+is taken as passed on from another addon and ignored; it carries no `gone` mark).
+
+### BootyBayBroker
+
+Read through its public table only, as its own `API.md` (in the addon's folder, read on
+2026-12-13, `VERSION` 1) documents it. The global `BootyBayBrokerAPI` is looked up with `rawget`
+each time it is needed, since BootyBayBroker may load after JustJunk or not be installed; the table
+hands out its calls through a metatable, so the calls themselves are read by plain indexing under
+`pcall`, and called with a dot. Four names are read and nothing else:
+
+| Read | Use |
+|---|---|
+| `VERSION` | The source exists only while this is `1` and `GetItemPrice` is a function |
+| `GetItemPrice(item)` | `copper, source, ageSeconds`, or a single nil. Asked with the item link. Where that answers nil and the link names one version of a piece of gear (a random suffix or bonus IDs), asked again with the item ID: that is the item's own figure across its versions, not this version's price, and the "why" text and `/jj inspect pricing` say so (`the item's own figure, not this version's`). `source` is `"delivered"` or `"scan"` |
+| `PricesReady()` | While false the source has no answer: it is not asked and gives no price. An item no other source prices is then `"pending"` (kept 5 seconds): nothing is sold for want of its price, and no item is `"missing"`. A failing call reads as false. A version without this call (one with `GetItemPrice` and `VERSION` alone) is taken as ready |
+| `RegisterForPriceUpdate("JustJunk", callback)` | Registered once, in `MarketEngine.Initialize` or when the source is first found. The callback clears JustJunk's price cache and repaints the bag markers (`BagMarkers.UpdateAll`). BootyBayBroker calls it at most once a frame and never in combat. Without it (an older version, or a refused registration) a cached price still runs out after 30 seconds, and a "pending" or "no price" answer after 5 |
+
+JustJunk never reads BootyBayBroker's saved variables or its addon object, and calls nothing that
+writes to it or switches one of its features on (its item lock, `IsPlayerLocked`, is not read
+either). Its `API.md` states that the player's own display switches do not reach these calls, so
+hiding BootyBayBroker's tooltips and panels in its settings does not affect what JustJunk reads.
+Not checked in game.
+
+### Scan recency
+
+A missing price is reported only while no installed source has a reading from the last
+`OLD_PRICE_DAYS` days that would have priced the item had it been listed. After such a reading the
+item simply was not listed. A reading at an unknown time never counts as recent (unknown still
+asks). The same rule serves the tooltip note and the merchant chat count.
+
+| Source | Counts as a recent reading |
+|---|---|
+| Auctionator | At least 3 (`REFERENCE_ITEMS_FOR_SCAN`) of the five reference commodities (`REFERENCE_ITEM_IDS`, named in the BootyBayBroker row) have a price above zero from `Auctionator.API.v1.GetAuctionPriceByItemID(callerID, itemID)` whose age from `GetAuctionAgeByItemID(callerID, itemID)` is a number no greater than 7. Counts for every item. Auctionator keeps no scan time to ask for, so its prices tell: either of its whole-market scans (the default summary scan or the replicate scan) prices each of the five that is listed, while a single search prices one, which is why one fresh price is not enough. A price of unknown age, an age without a price, a missing function or a failing call counts for nothing. The answer is kept for 5 seconds. `RegisterForDBUpdate(callerID, callback)` (registered once under `pcall`, in `MarketEngine.Initialize` or when recency is first asked; same file on both clients) calls back with no arguments after a search as well as after a scan, and the callback only clears JustJunk's price caches |
+| OneForAll | `t` of the saved scan in the last 7 days, for weapons and armor only (`C_Item.GetItemInfoInstant`: an equip location and item class Weapon or Armor). Its scan keeps Bind on Equip gear, so it says nothing about other items. An item whose kind the game cannot tell is not gear |
+| Mastercraft | Never. Its `lastScan` is the time of a scan of the items on its own list |
+| BootyBayBroker | `PricesReady()` and a `"delivered"` figure no older than 7 days for one of Linen Cloth, Strange Dust, Copper Ore, Light Leather, Peacebloom (item IDs 2589, 10940, 2770, 2318, 2447, asked in that order by item ID; the first two are the ones Mastercraft tests for in its `ns.HasPrices`). A delivered reading covers the whole market, so it counts for every item. The answer is kept for 5 seconds |
+| TSM, Oribos Exchange | Never: no scan time to read |
+
+Nothing is saved for this rule: every answer is read from the price addons when asked. The five
+reference items are classic trade goods. JustJunk has no item table to check them against on
+either client, so the Auctionator rule counts those it has a price for and needs three fresh ones
+however many are priced.
+
+Limits where the note shows though updating would not help (it asks once too often):
+
+- TSM, Oribos Exchange and Mastercraft never count as a recent reading. With only those installed,
+  an item nobody lists keeps its note.
+- Auctionator: a whole-market scan at which fewer than three of the five reference commodities were
+  listed does not count. Nor does a price it holds without a day in its price history (the age is
+  then nil).
+- BootyBayBroker: where its own scan figure leads for all five reference items, no delivered figure
+  is seen and its reading does not count.
+- OneForAll next to another source: gear whose kind the game cannot tell yet
+  (`GetItemInfoInstant` gives nothing) is not taken for gear, so its recent scan does not settle it.
+
+Limits where the note stays away though updating could help (it asks too rarely):
+
+- Auctionator: three of the reference commodities searched for one by one within 7 days read as a
+  whole-market scan, though none ran.
+- Auctionator and BootyBayBroker: the reading is dated by commodities and then counted for every
+  item. JustJunk cannot tell whether that reading reached the item itself.
+- OneForAll: a recent scan settles every weapon and armor piece. Whether its scan would have kept
+  that piece is not checked.
+- OneForAll as the only source: an item whose kind the game cannot tell yet is not taken for gear
+  and gets no note.
+- While a source has not read its prices yet, no item gets the note.
+- A reading up to 7 days old settles an item that was listed after it.
+
+`JustJunk.ItemEngine.GetStaleAuctionValue(priceSource, itemData)` narrows this to decisions that
+rested on a price: it returns `"missing"` or `"old"` only when the decision's price source is
+`"no_data"` or a pricing source, which only `CheckAuctionValue` reports and never for a bound item.
+Soulbound items, greys, manual overrides and keeps decided before the price check return nil, as
+do a missing price after a recent reading and a decision made while a source was still reading
+its prices (price source `"pending"`). The
+tooltip note ([TOOLTIP_STYLE.md](TOOLTIP_STYLE.md#words)) and the merchant chat line
+(`report.staleValueCount`, counted per item sold like `soldCount`, printed once per visit after the
+sale summary in [Core.lua](../Core.lua)) read it. Neither changes a decision. `/jj inspect pricing
+<item>` prints the state as `AH value:`. Not checked in game.
+
 ## Consumed: scoring-change events
 
 `ItemEngine` registers these through `EventRegistry:RegisterCallback` and repaints bag markers

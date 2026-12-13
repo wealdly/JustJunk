@@ -546,13 +546,16 @@ function JustJunk.ConfigUI.CreateSellingOptions()
 				preferredPricingSource = {
 					type = "select",
 					name = "Preferred Pricing Source",
-					desc = "Price lookup order used for sell decisions.",
+					desc = "Price lookup order used for sell decisions. The chosen source is asked first, then the others. A price more than 7 days old gives way to the first newer one in that order.",
 					order = 1,
 					values = {
 						["auto"] = "Auto (Recommended)",
 						["tsm"] = "TSM (TradeSkillMaster)",
 						["auctionator"] = "Auctionator",
 						["oribos"] = "Oribos Exchange",
+						["oneforall"] = "OneForAll (gear scan)",
+						["mastercraft"] = "Mastercraft",
+						["bootybaybroker"] = "BootyBayBroker",
 					},
 					get = function() return Get("merchant", "preferredPricingSource") end,
 					set = Set("merchant", "preferredPricingSource"),
