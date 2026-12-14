@@ -4247,15 +4247,15 @@ tests["settings panel shows the basics and hides the rest until Show Advanced Se
 		general.interface, general.interface.args.minimapButton, general.interface.args.sellMarkerStyle,
 		general.interface.args.showDecisionTooltips,
 		selling.behavior, selling.behavior.args.sellGreyJunk, selling.behavior.args.replaceJunkWhenFull,
-		selling.behavior.args.cleanupJunk, selling.gear, selling.gear.args.enableGear,
-		selling.tradegoods, selling.tradegoods.args.keepCraftingMaterials,
+		selling.behavior.args.cleanupJunk, selling.behavior.args.enableGear,
+		selling.behavior.args.keepCraftingMaterials,
 	}
 	local advanced = {
 		general.interface.args.showBankButton, selling.behavior.args.preferredPricingSource,
 		selling.behavior.args.cleanupValuePercent, selling.behavior.args.cleanupGreyStacks,
 		selling.gear.args.maxGearQuality, selling.gear.args.gearKeepAbove, selling.gear.args.keepGreensForDisenchanting,
 		selling.tradegoods.args.enableTradeGoods, selling.tradegoods.args.levelingMaterialsOnly,
-		selling.consumables, selling.recipes, selling.overrides, selling.logistics,
+		selling.gear, selling.tradegoods, selling.consumables, selling.recipes, selling.overrides, selling.logistics,
 	}
 	for index, node in ipairs(basic) do assert(not IsHidden(node), "basic " .. index .. " hidden") end
 	for index, node in ipairs(advanced) do assert(IsHidden(node), "advanced " .. index .. " shown") end
@@ -4263,12 +4263,24 @@ tests["settings panel shows the basics and hides the rest until Show Advanced Se
 	assert(general.main.args.merchantDelay == nil and general.debug == nil)
 	assert(general.interface.args.autoSortBags == nil and selling.behavior.args.proactiveCleanup == nil)
 	assert(selling.gear.args.protectEquipmentSets == nil)
+	-- Simple mode is one Selling box: the gear and materials switches moved into it, once.
+	assert(selling.gear.args.enableGear == nil and selling.tradegoods.args.keepCraftingMaterials == nil)
+	assert(selling.behavior.name == "Selling" and selling.behavior.args.enableGear.name == "Enable Gear")
+	assert(IsHidden(selling.gear.args.foreverScoring), "gear scoring note follows the advanced Gear box")
+	selling.behavior.args.enableGear.set({}, false)
+	selling.behavior.args.keepCraftingMaterials.set({}, false)
+	assert(e.settings.enableGear == false and e.settings.keepCraftingMaterials == false)
+	assert(selling.tradegoods.args.levelingMaterialsOnly.disabled() == true)
+	selling.behavior.args.enableGear.set({}, true)
+	selling.behavior.args.keepCraftingMaterials.set({}, true)
+	assert(selling.behavior.args.enableGear.get() == true and selling.behavior.args.keepCraftingMaterials.get() == true)
 
 	general.main.args.showAdvanced.set({}, true)
 	assert(e.jj.db.global.showAdvanced == true and general.main.args.showAdvanced.get() == true)
 	for index, node in ipairs(advanced) do assert(not IsHidden(node), "advanced " .. index .. " still hidden") end
 	-- A control's own hidden rule still applies: WoW Forever has no warband bank.
 	assert(IsHidden(general.interface.args.bankPullWarband) == e.jj.IS_FOREVER)
+	assert(IsHidden(selling.gear.args.foreverScoring) == not e.jj.IS_FOREVER)
 	assert(e.jj.ConfigModule.Get("merchant", "cleanupValuePercent") == 5, "tiers never change a saved value")
 end
 

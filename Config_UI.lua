@@ -456,13 +456,14 @@ local function CreateLogisticsOptions()
 end
 
 -- Trade Goods extras: keep your professions' materials, chosen per character.
-local function AddMaterialOptions(args)
-	args.keepCraftingMaterials = {
+-- The main switch sits in the Selling box with the other basics.
+local function AddMaterialOptions(args, sellingArgs)
+	sellingArgs.keepCraftingMaterials = {
 		type = "toggle",
 		name = "Keep Materials for My Professions",
 		desc = "Keep crafting materials your professions use. Open each profession window once so JustJunk learns the reagents of every recipe it lists, learned or not, since a recipe you can still learn will level the profession too. It also keeps the material types each profession crafts with (cloth for Tailoring and, on WoW Forever, First Aid, raw meat and fish for Cooking, herbs for Alchemy, and so on), which covers professions whose window you have not opened yet. Cooking materials (raw meat and fish) are kept even before you learn it, since every character can, and so is cloth for First Aid on WoW Forever. On by default.",
 		width = "full",
-		order = 4,
+		order = 2.2,
 		get = function() return Get("merchant", "keepCraftingMaterials") ~= false end,
 		set = Set("merchant", "keepCraftingMaterials"),
 	}
@@ -501,7 +502,7 @@ function JustJunk.ConfigUI.CreateSellingOptions()
 	local args = {
 		behavior = {
 			type = "group",
-			name = "Behavior",
+			name = "Selling",
 			inline = true,
 			order = 1,
 			args = {
@@ -573,6 +574,12 @@ function JustJunk.ConfigUI.CreateSellingOptions()
 
 	if gearConfig then
 		args.gear = CreateGearOptions(gearConfig)
+		-- Gear's on/off switch joins the Selling box, so simple mode shows one box.
+		local enable = args.gear.args[gearConfig.enableKey]
+		args.gear.args[gearConfig.enableKey] = nil
+		enable.name = "Enable Gear"
+		enable.order = 2.1
+		args.behavior.args[gearConfig.enableKey] = enable
 	end
 
 	-- Consumables / Trade Goods / Recipes
@@ -581,7 +588,7 @@ function JustJunk.ConfigUI.CreateSellingOptions()
 		args[key] = value
 	end
 	if args.tradegoods then
-		AddMaterialOptions(args.tradegoods.args)
+		AddMaterialOptions(args.tradegoods.args, args.behavior.args)
 	end
 
 	return {
@@ -607,7 +614,7 @@ for _, path in ipairs({
 	"general.interface.minimapButton", "general.interface.sellMarkerStyle",
 	"general.interface.showDecisionTooltips",
 	"selling.behavior.sellGreyJunk", "selling.behavior.replaceJunkWhenFull", "selling.behavior.cleanupJunk",
-	"selling.gear.enableGear", "selling.tradegoods.keepCraftingMaterials",
+	"selling.behavior.enableGear", "selling.behavior.keepCraftingMaterials",
 }) do
 	BASIC[path] = true
 end
