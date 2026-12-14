@@ -108,7 +108,7 @@ local function GenerateCategoryOptions(configs)
 	return args
 end
 
--- Gear merges its sell knobs with the item-level / Pawn / equipment-set
+-- Gear merges its sell knobs with the item-level / Pawn / disenchanting
 -- protections so the whole "how do I handle gear" story lives in one box.
 local function CreateGearOptions(config)
 	local args = CategoryArgs(config)
@@ -151,15 +151,6 @@ local function CreateGearOptions(config)
 		order = 8,
 		get = function() return Get("merchant", "keepGreensForDisenchanting") ~= false end,
 		set = Set("merchant", "keepGreensForDisenchanting"),
-	}
-	args.protectEquipmentSets = {
-		type = "toggle",
-		name = "Keep Equipment Set Items",
-		desc = "Keep any item assigned to a saved equipment set, at any quality. Turn this off if your sets are situational swaps you don't need protected: set items are then judged by the normal gear and auction-value rules. Manual keeps still apply. On by default.",
-		width = "full",
-		order = 7,
-		get = function() return Get("merchant", "protectEquipmentSets") ~= false end,
-		set = Set("merchant", "protectEquipmentSets"),
 	}
 
 	return {
@@ -298,14 +289,20 @@ function JustJunk.ConfigUI.CreateGeneralOptions()
 						get = function() return Get("merchant", "enabled") end,
 						set = Set("merchant", "enabled"),
 					},
-					merchantDelay = {
-						type = "range",
-						name = "Merchant Interaction Delay",
-						desc = "Delay before selling starts after a merchant opens.",
-						min = 0.1, max = 2.0, step = 0.1,
+					-- Saved for the whole account, not the profile, so a profile copy or
+					-- reset never changes how the panel looks.
+					showAdvanced = {
+						type = "toggle",
+						name = "Show Advanced Settings",
+						desc = "Show every setting. With this off, only the essentials show. Hidden settings keep their values.",
 						order = 3,
-						get = function() return Get("merchant", "merchantDelay") end,
-						set = Set("merchant", "merchantDelay"),
+						get = function() return JustJunk.ConfigUI.ShowingAdvanced() end,
+						set = function(_, value)
+							if not (JustJunk.db and JustJunk.db.global) then return end
+							JustJunk.db.global.showAdvanced = value == true
+							local registry = _G.LibStub and _G.LibStub("AceConfigRegistry-3.0", true)
+							if registry then registry:NotifyChange("JustJunk") end
+						end,
 					},
 				},
 			},
@@ -346,22 +343,15 @@ function JustJunk.ConfigUI.CreateGeneralOptions()
 						name = "Include Warband Bank",
 						desc = "When you use Pull Junk, also clean the warband (account) bank, not just this character's bank. Gear and containers there are always left alone; only trade goods, consumables, and grey junk are pulled. Turn this off if you keep another character's crafting materials or storage in the warband bank. On by default.",
 						order = 3,
+						hidden = JustJunk.IS_FOREVER, -- WoW Forever has no warband bank
 						disabled = function() return Get(nil, "showBankButton") == false end,
 						get = function() return Get(nil, "bankPullWarband") ~= false end,
 						set = Set(nil, "bankPullWarband"),
 					},
-					autoSortBags = {
-						type = "toggle",
-						name = "Auto-sort Bags",
-						desc = "Sort your inventory with WoW's own sort whenever you open your bags (never bank or warband). Off by default. A quick sort already runs automatically right after the addon sells at a merchant, regardless of this setting.",
-						order = 4,
-						get = function() return Get(nil, "autoSortBags") == true end,
-						set = Set(nil, "autoSortBags"),
-					},
 					sellMarkerStyle = {
 						type = "select",
 						name = "Bag Markers",
-						desc = "Overlay on bag items that JustJunk would sell.",
+						desc = "Overlay on bag items that JustJunk would sell. Shown while Merchant Automation is on.",
 						order = 5,
 						values = {
 							off = "Don't Show",
@@ -371,46 +361,18 @@ function JustJunk.ConfigUI.CreateGeneralOptions()
 						},
 						get = function()
 							local style = Get("merchant", "sellMarkerStyle")
-							local enabled = Get("merchant", "showSellMarkers")
-							if enabled == false then
-								return "off"
-							end
-							if style == "coinGlow" or style == "coinDim" then
+							if style == "off" or style == "coinGlow" or style == "coinDim" then
 								return style
 							end
 							return "coin"
 						end,
-						set = function(info, value)
-							if value == "off" then
-								JustJunk.ConfigModule.Set("merchant", "showSellMarkers", false)
-								JustJunk.ConfigModule.Set("merchant", "sellMarkerStyle", "coin")
-								return
-							end
-							JustJunk.ConfigModule.Set("merchant", "showSellMarkers", true)
-							JustJunk.ConfigModule.Set("merchant", "sellMarkerStyle", value)
-						end,
+						set = Set("merchant", "sellMarkerStyle"),
 					},
 					showDecisionTooltips = {
 						type = "toggle", name = "Item Decision Tooltips", order = 6,
 						desc = "Show whether JustJunk sells a bag item, and why. No line means it keeps the item.",
 						get = function() return Get("merchant", "showDecisionTooltips") ~= false end,
 						set = Set("merchant", "showDecisionTooltips"),
-					},
-				},
-			},
-			debug = {
-				type = "group",
-				name = "Developer & Debug",
-				inline = true,
-				order = 3,
-				args = {
-					debugMode = {
-						type = "toggle",
-						name = "Debug Mode",
-						desc = "Show debug messages in chat.",
-						order = 1,
-						get = function() return Get(nil, "debugMode") end,
-						set = Set(nil, "debugMode"),
 					},
 				},
 			},
@@ -603,15 +565,6 @@ function JustJunk.ConfigUI.CreateSellingOptions()
 					get = function() return Get("merchant", "cleanupGreyStacks") == true end,
 					set = Set("merchant", "cleanupGreyStacks"),
 				},
-				proactiveCleanup = {
-					type = "toggle",
-					name = "Offer Cleanup When Bags Are Nearly Full",
-					desc = "Offer a cleanup review when two or fewer general-purpose bag slots are free and eligible junk exists. Offers once until more than two slots are free. Nothing is deleted without confirmation. Off by default.",
-					width = "full",
-					order = 7,
-					get = function() return Get("merchant", "proactiveCleanup") == true end,
-					set = Set("merchant", "proactiveCleanup"),
-				},
 			},
 		},
 		overrides = CreateOverrideOptions(),
@@ -637,4 +590,150 @@ function JustJunk.ConfigUI.CreateSellingOptions()
 		order = 2,
 		args = args,
 	}
+end
+
+----------------------------------------------------------------------
+-- Basic and advanced settings
+----------------------------------------------------------------------
+
+-- With Show Advanced Settings off (account-wide, off by default) only the
+-- controls named in BASIC show; every other control, a new one included, is
+-- advanced until it is listed here. Tiers only hide: nothing moves and no saved
+-- value changes. Headers and notes follow the controls beside them. Profiles is
+-- untiered. Paths are option keys from the tab down.
+local BASIC = {}
+for _, path in ipairs({
+	"general.main.enabled", "general.main.merchantEnabled", "general.main.showAdvanced",
+	"general.interface.minimapButton", "general.interface.sellMarkerStyle",
+	"general.interface.showDecisionTooltips",
+	"selling.behavior.sellGreyJunk", "selling.behavior.replaceJunkWhenFull", "selling.behavior.cleanupJunk",
+	"selling.gear.enableGear", "selling.tradegoods.keepCraftingMaterials",
+}) do
+	BASIC[path] = true
+end
+
+local UNTIERED_TABS = { profiles = true }
+
+function JustJunk.ConfigUI.ShowingAdvanced()
+	local global = JustJunk.db and JustJunk.db.global
+	return global ~= nil and global.showAdvanced == true
+end
+
+-- Headers and notes follow the controls beside them, unless named in BASIC.
+local function IsFollower(node, path)
+	if node.type == "header" then return true end
+	return node.type == "description" and not BASIC[path]
+end
+
+local function SortedKeys(args)
+	local keys = {}
+	for k, v in pairs(args) do
+		if type(v) == "table" then keys[#keys + 1] = k end
+	end
+	table.sort(keys, function(a, b)
+		local oa, ob = args[a].order, args[b].order
+		oa = type(oa) == "number" and oa or 100
+		ob = type(ob) == "number" and ob or 100
+		if oa ~= ob then return oa < ob end
+		return tostring(a) < tostring(b)
+	end)
+	return keys
+end
+
+local function HideUnlessAdvanced(node)
+	local own = node.hidden
+	node.hidden = function(info, ...)
+		if not JustJunk.ConfigUI.ShowingAdvanced() then return true end
+		if type(own) == "function" then return own(info, ...) end
+		return own
+	end
+end
+
+local function AllHidden(controls, info, ...)
+	for _, c in ipairs(controls) do
+		local h = c.hidden
+		if type(h) == "function" then h = h(info, ...) end
+		if not h then return false end
+	end
+	return true
+end
+
+-- A basic box or note can still be left with nothing to show when the client
+-- hides every basic control it holds by the controls' own rules. With the switch
+-- off it then hides too, instead of showing an empty box or a stray line. A note
+-- with its own hidden rule already decides for itself.
+local function HideWhenEmpty(node, controls)
+	if #controls == 0 then return end
+	local own = node.hidden
+	if node.type ~= "group" and own ~= nil then return end
+	node.hidden = function(info, ...)
+		if not JustJunk.ConfigUI.ShowingAdvanced() and AllHidden(controls, info, ...) then return true end
+		if type(own) == "function" then return own(info, ...) end
+		return own
+	end
+end
+
+-- Marks every node under args basic or not and wraps the hidden of each that is
+-- not. Returns whether any control under args is basic, and those basic controls.
+local function Tier(args, prefix)
+	local keys = SortedKeys(args)
+	local basic, owned = {}, {}
+	local anyBasic = false
+	local pageControls = {}
+	-- Controls and groups first: their tier is their own.
+	for _, k in ipairs(keys) do
+		local node = args[k]
+		if node.type == "group" then
+			basic[k], owned[k] = Tier(node.args or {}, prefix .. k .. ".")
+		elseif not IsFollower(node, prefix .. k) then
+			basic[k] = BASIC[prefix .. k] == true
+			owned[k] = basic[k] and { node } or {}
+		end
+		if basic[k] then anyBasic = true end
+	end
+	for _, k in ipairs(keys) do
+		for _, c in ipairs(owned[k] or {}) do pageControls[#pageControls + 1] = c end
+	end
+	-- Headers and notes follow their segment (header to header); a segment with
+	-- no controls follows the whole page.
+	local i = 1
+	while i <= #keys do
+		local j, segmentBasic, hasControl = i, false, false
+		local segmentControls = {}
+		repeat
+			local k = keys[j]
+			if basic[k] ~= nil then
+				hasControl = true
+				if basic[k] then segmentBasic = true end
+				for _, c in ipairs(owned[k]) do segmentControls[#segmentControls + 1] = c end
+			end
+			j = j + 1
+		until j > #keys or args[keys[j]].type == "header"
+		if not hasControl then segmentBasic, segmentControls = anyBasic, pageControls end
+		for n = i, j - 1 do
+			local k = keys[n]
+			if basic[k] == nil then
+				basic[k] = segmentBasic
+				HideWhenEmpty(args[k], segmentControls)
+			end
+		end
+		i = j
+	end
+	for _, k in ipairs(keys) do
+		local node = args[k]
+		if not basic[k] then
+			HideUnlessAdvanced(node)
+		elseif node.type == "group" then
+			HideWhenEmpty(node, owned[k])
+		end
+	end
+	return anyBasic, pageControls
+end
+
+function JustJunk.ConfigUI.ApplyTiers(tabs)
+	for tab, node in pairs(tabs) do
+		if not UNTIERED_TABS[tab] and type(node) == "table" and node.args then
+			if not Tier(node.args, tab .. ".") then HideUnlessAdvanced(node) end
+		end
+	end
 end

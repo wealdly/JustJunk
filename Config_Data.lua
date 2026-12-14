@@ -70,22 +70,19 @@ JustJunk.ConfigData.defaults = {
 	profile = {
 		enabled = true,
 		debugMode = false,
-		autoSortBags = false,
 		showBankButton = true,
 		bankPullWarband = true,
 		minimap = { hide = false },
 
 		merchant = {
 			enabled = true,
-			merchantDelay = 0.3,
 			preferredPricingSource = "auto",
 			sellGreyJunk = true,
 			replaceJunkWhenFull = false,
 			cleanupValuePercent = 5,
 			cleanupGreyStacks = false,
-			proactiveCleanup = false,
-			showSellMarkers = true,
 			showDecisionTooltips = true,
+			-- Bag markers: "off", "coin", "coinGlow" or "coinDim".
 			sellMarkerStyle = "coin",
 			forceKeepItems = {},
 			forceSellItems = {},
@@ -100,10 +97,6 @@ JustJunk.ConfigData.defaults = {
 			-- Only takes effect with Pawn present; no effect otherwise. Off unless the
 			-- player turns it on: it sells gear at or above the equipped item level.
 			usePawnUpgradeCheck = false,
-
-			-- Keep any item assigned to a saved equipment set. Turn off when sets
-			-- are situational swaps rather than gear that must be held back.
-			protectEquipmentSets = true,
 
 			-- Enchanters keep disenchantable green, blue and epic armor and weapons
 			-- (soulbound included) to disenchant rather than sell.
@@ -159,5 +152,9 @@ JustJunk.ConfigData.defaults = {
 			-- 39c. Retail: 10,000g/hour.
 			goldPerHour = IS_FOREVER and 2500 or 100000000, -- 25s / 10,000g
 		}
-	}
+	},
+	-- Account-wide, so a profile copy or reset never changes how the panel looks.
+	global = {
+		showAdvanced = false,
+	},
 }

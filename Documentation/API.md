@@ -296,7 +296,7 @@ JustLoot checks `type(...) == "function"` before each call, so either addon work
 | Function | Contract |
 |---|---|
 | `JustJunk.OnLootStalled()` | JustLoot stopped auto-looting with items left (bags full or stuck). If loot is still open, JustJunk runs its Make Room check at once and may offer to replace junk. Without a bags-full error in the same frame, a free general bag slot ends the check with no chat line. |
-| `JustJunk.SetAutoLootActive(active)` | `true` while JustLoot is looting; Make Room and the proactive cleanup prompt wait until it is `false`. `LOOT_CLOSED` also clears it. |
+| `JustJunk.SetAutoLootActive(active)` | `true` while JustLoot is looting; Make Room waits until it is `false`. `LOOT_CLOSED` also clears it. |
 | `JustJunk.ItemEngine.GetLootPriority(itemLink, lootCount, isQuestItem, questID)` | Returns `isQuest` (boolean: the flag, a positive `questID`, a quest-class item or quest binding) and `value` in copper: the higher of vendor price and market price, times `lootCount`. Market price is only looked up for non-grey items with no binding, bind on equip or bind on use. |
 
 JustJunk also listens for the bags-full `UI_ERROR_MESSAGE` itself, and JustLoot closes a loot it

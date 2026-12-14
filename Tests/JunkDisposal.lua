@@ -452,26 +452,15 @@ tests["grey stack cleanup respects protections and rechecks the full stack"] = f
 	e.Accept()
 	assert(e.deleted == 0 and e.bags[0][1].stackCount == 3)
 end
-tests["proactive cleanup offers once per low-space crossing"] = function()
+tests["nearly full bags never offer a cleanup on their own, even with an old saved opt-in"] = function()
 	local e = NewEnvironment()
 	e.Put(0, 1, 1, 0)
 	e.Put(0, 2, 2, 1000)
 	e.sizes[0] = 4
 	e.settings.proactiveCleanup = true
 	e.Fire("BAG_UPDATE_DELAYED")
-	assert(e.popup and e.popup.which == "JUSTJUNK_PROACTIVE_CLEANUP" and e.deleted == 0)
-	e.Accept()
-	assert(e.popup and e.popup.which == "JUSTJUNK_CLEANUP_JUNK" and e.deleted == 0)
-	local popup = e.popup
-	e.popup = nil
-	e.StaticPopupDialogs[popup.which].OnCancel({}, popup.data)
-	e.Fire("BAG_UPDATE_DELAYED")
-	assert(not e.popup)
-	e.sizes[0] = 5
-	e.Fire("BAG_UPDATE_DELAYED")
-	e.sizes[0] = 4
-	e.Fire("BAG_UPDATE_DELAYED")
-	assert(e.popup and e.popup.which == "JUSTJUNK_PROACTIVE_CLEANUP")
+	e.Fire("LOOT_CLOSED")
+	assert(not e.popup and e.deleted == 0)
 end
 tests["full bag error without loot offers a revalidated manual retry"] = function()
 	for _, change in ipairs({ "none", "keep", "free", "loot" }) do
@@ -4239,6 +4228,104 @@ tests["the price source setting offers every price source"] = function()
 		local _, count = text:gsub(name .. ": ", "")
 		assert(count >= 2, name .. " listed " .. count .. " time(s)")
 	end
+end
+
+local function IsHidden(node)
+	local hidden = node.hidden
+	if type(hidden) == "function" then hidden = hidden({}) end
+	return hidden == true
+end
+
+tests["settings panel shows the basics and hides the rest until Show Advanced Settings is on"] = function()
+	local e = NewEnvironment()
+	LoadRealConfig(e)
+	local tabs = { general = e.jj.ConfigUI.CreateGeneralOptions(), selling = e.jj.ConfigUI.CreateSellingOptions() }
+	e.jj.ConfigUI.ApplyTiers(tabs)
+	local general, selling = tabs.general.args, tabs.selling.args
+	local basic = {
+		general.main, general.main.args.enabled, general.main.args.merchantEnabled, general.main.args.showAdvanced,
+		general.interface, general.interface.args.minimapButton, general.interface.args.sellMarkerStyle,
+		general.interface.args.showDecisionTooltips,
+		selling.behavior, selling.behavior.args.sellGreyJunk, selling.behavior.args.replaceJunkWhenFull,
+		selling.behavior.args.cleanupJunk, selling.gear, selling.gear.args.enableGear,
+		selling.tradegoods, selling.tradegoods.args.keepCraftingMaterials,
+	}
+	local advanced = {
+		general.interface.args.showBankButton, selling.behavior.args.preferredPricingSource,
+		selling.behavior.args.cleanupValuePercent, selling.behavior.args.cleanupGreyStacks,
+		selling.gear.args.maxGearQuality, selling.gear.args.gearKeepAbove, selling.gear.args.keepGreensForDisenchanting,
+		selling.tradegoods.args.enableTradeGoods, selling.tradegoods.args.levelingMaterialsOnly,
+		selling.consumables, selling.recipes, selling.overrides, selling.logistics,
+	}
+	for index, node in ipairs(basic) do assert(not IsHidden(node), "basic " .. index .. " hidden") end
+	for index, node in ipairs(advanced) do assert(IsHidden(node), "advanced " .. index .. " shown") end
+	-- Removed settings are gone from the panel.
+	assert(general.main.args.merchantDelay == nil and general.debug == nil)
+	assert(general.interface.args.autoSortBags == nil and selling.behavior.args.proactiveCleanup == nil)
+	assert(selling.gear.args.protectEquipmentSets == nil)
+
+	general.main.args.showAdvanced.set({}, true)
+	assert(e.jj.db.global.showAdvanced == true and general.main.args.showAdvanced.get() == true)
+	for index, node in ipairs(advanced) do assert(not IsHidden(node), "advanced " .. index .. " still hidden") end
+	-- A control's own hidden rule still applies: WoW Forever has no warband bank.
+	assert(IsHidden(general.interface.args.bankPullWarband) == e.jj.IS_FOREVER)
+	assert(e.jj.ConfigModule.Get("merchant", "cleanupValuePercent") == 5, "tiers never change a saved value")
+end
+
+tests["bag marker setting migrates the old show-markers switch once"] = function()
+	for _, case in ipairs({
+		{ show = false, style = "coinGlow", expected = "off" },
+		{ show = true, style = "coinDim", expected = "coinDim" },
+		{ show = nil, style = nil, expected = "coin" },
+	}) do
+		for _, shape in ipairs({ "flat", "profiles" }) do
+			local e = NewEnvironment()
+			local merchant = { showSellMarkers = case.show, sellMarkerStyle = case.style }
+			if shape == "flat" then
+				e.JustJunkDB = { merchant = merchant }
+			else
+				e.JustJunkDB = { profiles = { Default = { merchant = merchant } } }
+				e.LibStub = function(name)
+					if name ~= "AceDB-3.0" then return nil end
+					return { New = function(_, svName, defaults)
+						local db = { profile = e[svName].profiles.Default, global = {} }
+						e.jj.Utils.TableMerge(db.profile, defaults.profile)
+						return db
+					end }
+				end
+			end
+			LoadRealConfig(e)
+			assert(merchant.showSellMarkers == nil, shape)
+			assert(e.jj.ConfigModule.Get("merchant", "sellMarkerStyle") == case.expected, shape .. " " .. case.expected)
+			local option = e.jj.ConfigUI.CreateGeneralOptions().args.interface.args.sellMarkerStyle
+			assert(option.get() == case.expected, shape)
+		end
+	end
+	local e = NewEnvironment()
+	LoadRealConfig(e)
+	e.Load("BagMarkers")
+	local option = e.jj.ConfigUI.CreateGeneralOptions().args.interface.args.sellMarkerStyle
+	option.set({}, "off")
+	assert(e.settings.sellMarkerStyle == "off" and e.settings.showSellMarkers == nil)
+	assert(e.jj.BagMarkers.GetDebugSnapshot().markersEnabled == false)
+	option.set({}, "coinGlow")
+	local snapshot = e.jj.BagMarkers.GetDebugSnapshot()
+	assert(snapshot.markersEnabled == true and snapshot.markerStyle == "coinGlow")
+	e.jj.ConfigModule.Set("merchant", "enabled", false)
+	assert(e.jj.BagMarkers.GetDebugSnapshot().markersEnabled == false, "markers follow merchant automation")
+end
+
+tests["equipment set items are always protected, even with an old saved opt-out"] = function()
+	local e = NewEnvironment()
+	e.settings.protectEquipmentSets = false
+	e.Put(0, 1, 1, 10)
+	assert(e.jj.ItemEngine.ShouldSellBagSlot(0, 1), "grey sells when not in a set")
+	e = NewEnvironment()
+	e.settings.protectEquipmentSets = false
+	e.Put(0, 1, 1, 10)
+	e.setItems[1] = 1
+	assert(not e.jj.ItemEngine.ShouldSellBagSlot(0, 1))
+	assert(not e.jj.ItemEngine.FindLowestValueJunkForLoot(e.AddLoot(2, 100), 1))
 end
 
 tests["bindings manifest remains readable without registering shortcuts"] = function()

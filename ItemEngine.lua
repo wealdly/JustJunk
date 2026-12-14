@@ -153,14 +153,12 @@ end
 -- deliberately. Keyed by itemID so it holds in the bank and warband bank too (the
 -- container-based set API only reports the player's bags), which also means a
 -- spare copy of a set item is protected - the safe direction. Cached, cleared on
--- EQUIPMENT_SETS_CHANGED (see Initialize). Can be turned off with
--- protectEquipmentSets, for players whose sets are situational swaps rather than
--- gear they want held back from the vendor.
+-- EQUIPMENT_SETS_CHANGED (see Initialize). Always on: a saved protectEquipmentSets
+-- = false from an older version is ignored.
 local equipmentSetItemIDs = nil
 
 local function IsEquipmentSetItem(itemID)
 	if not itemID then return false end
-	if not SessionBool("protectEquipmentSets") then return false end
 
 	if not equipmentSetItemIDs then
 		local ids = {}
@@ -1433,7 +1431,6 @@ local function BuildSessionSettings()
 		preferredPricingSource = GetMerchantSetting("preferredPricingSource", "auto"),
 		sellGreyJunk = GetMerchantSetting("sellGreyJunk", true),
 		usePawnUpgradeCheck = GetMerchantSetting("usePawnUpgradeCheck", false),
-		protectEquipmentSets = GetMerchantSetting("protectEquipmentSets", true),
 		keepGreensForDisenchanting = GetMerchantSetting("keepGreensForDisenchanting", true),
 		keepCraftingMaterials = GetMerchantSetting("keepCraftingMaterials", true),
 		levelingMaterialsOnly = GetMerchantSetting("levelingMaterialsOnly", false),

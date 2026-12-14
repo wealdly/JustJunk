@@ -18,7 +18,7 @@ When in doubt, it keeps: if no price addon is there to value an item, or its typ
 
 ### Merchant Automation
 
-- Automatic handling when you open any merchant, with a configurable start delay
+- Automatic handling when you open any merchant
 - Auto-repair from personal funds, or the guild bank when available and permitted
 - Clears grey junk through WoW's native bulk sell - instant, respects bags flagged "exclude from junk sell," and on by default (toggleable)
 - Skips repair-only vendors that can't buy junk, and never touches locked or quest items
@@ -46,12 +46,13 @@ When in doubt, it keeps: if no price addon is there to value an item, or its typ
 
 - A single "gear safety margin" keeps gear within a percentage of the item level equipped in that slot
 - Falls back to your average item level when the slot is empty
-- Equipment-set protection
+- Equipment-set protection: items in a saved equipment set are always kept
 
 ### Bag Markers
 
 - Marks sell candidates directly on bag buttons before you ever open a merchant
 - Coin, Coin + Glow, and Coin + Dim display styles, or off
+- Shown while Merchant Automation is on
 - Refreshes in step with Blizzard's own bag updates, so markers stay in sync with low overhead
 - Preserves and restores each button's original icon border to coexist with item-overlay addons
 
@@ -75,7 +76,7 @@ When in doubt, it keeps: if no price addon is there to value an item, or its typ
 - Optional full-bag loot replacement offers a lower-value junk stack for removal, with confirmation and item protections; quest loot takes priority and may replace the cheapest eligible non-quest item even if it is not junk
 - If a full-bag error has no readable loot, Make Room offers a junk stack to remove before retrying manually
 - `/jj cleanup` reviews very low-value non-stackable junk; its default cutoff is 5% of average occupied-slot value, configurable from 1% to 10%. Zero-value grey junk is eligible even when the average is zero
-- Optional settings include grey stacks in cleanup and offer a review when two or fewer general-purpose slots are free; both are off by default
+- An optional setting includes grey stacks in cleanup; off by default
 - Cleanup confirms one stack per click, rechecks its identity and price, and never raises the initial cutoff as items are removed
 
 ## Installation
@@ -85,11 +86,13 @@ When in doubt, it keeps: if no price addon is there to value an item, or its typ
 
 ## Configuration
 
-Options are organized into tabs:
+Options are organized into tabs. Each shows the essentials; tick **Show Advanced Settings** on
+the General tab (saved for the whole account) to see every option. Hidden settings keep their
+values.
 
 | Tab | Purpose |
 |-----|---------|
-| **General** | Master enable, merchant timing, interface options, and Developer & Debug |
+| **General** | Master enable, merchant automation, Show Advanced Settings and interface options |
 | **Selling Rules** | Price source, per-category rules, junk cleanup and individual manual overrides |
 | **Profiles** | AceDB profiles |
 
@@ -104,7 +107,7 @@ Options are organized into tabs:
 /jj clear <itemLink|itemID>        - Remove a manual override
 /jj overrides                      - Show override list counts
 /jj cleanup                        - Review very low-value non-stackable junk
-/jj inspect modules                - Show addon/module/source status
+/jj status                         - Show settings and price source status
 /jj inspect pricing <itemLink|id>  - Show per-source pricing diagnostics
 /jj inspect markers                - Show marker settings/mapping diagnostics
 /jj help                           - Show command help

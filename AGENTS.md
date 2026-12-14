@@ -75,7 +75,7 @@ version, dependencies and load order; do not duplicate changing inventories here
   backslashes in Lua and Markdown break heredocs on Windows.
 - Agents cannot drive the game client, so in-game behavior stays unverified until the player
   checks it. After deploying, say so and name what would confirm it: `/jj status` (settings and
-  gear-scoring availability), `/jj inspect modules`, `/jj inspect pricing <item>`,
+  gear-scoring availability), `/jj inspect pricing <item>`,
   `/jj inspect markers`, `/jj debug` for debug output. Never report an in-game flow as seen.
 
 ## Read only what the task needs

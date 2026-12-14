@@ -154,12 +154,13 @@ local function BuildOptionsTable()
 		childGroups = "tab",
 		args = {
 			-- Each builder returns a complete tab group (type/name/order/args).
-			-- Selling Rules is not disabled when auto-sell is off: those settings
-			-- also decide which items get bag markers, independent of selling.
+			-- Selling Rules stays editable when merchant automation is off, so it
+			-- can be set up beforehand; bag markers show only while it is on.
 			general = JustJunk.ConfigUI.CreateGeneralOptions(),
 			selling = JustJunk.ConfigUI.CreateSellingOptions(),
 		}
 	}
+	JustJunk.ConfigUI.ApplyTiers(optionsTable.args)
 	
 	-- Add profiles tab if database is available
 	if JustJunk.db and _G.LibStub then
@@ -187,17 +188,39 @@ function JustJunk.ConfigModule.ShowConfig()
 	JustJunk.Utils.Debug("Config", "Options panel not available - use slash commands: /jj help")
 end
 
+-- Bag markers were a show/hide switch plus a style; they are now one style
+-- setting with "off". Runs on the raw saved tables before defaults fill them in,
+-- so every saved profile converts once.
+local function MigrateMarkerSetting(profile)
+	local merchant = type(profile) == "table" and profile.merchant
+	if type(merchant) ~= "table" or merchant.showSellMarkers == nil then return end
+	if merchant.showSellMarkers == false then
+		merchant.sellMarkerStyle = "off"
+	end
+	merchant.showSellMarkers = nil
+end
+
+local function MigrateSavedVariables(saved)
+	if type(saved) ~= "table" then return end
+	if type(saved.profiles) == "table" then
+		for _, profile in pairs(saved.profiles) do MigrateMarkerSetting(profile) end
+	else
+		MigrateMarkerSetting(saved)
+	end
+end
+
 function JustJunk.ConfigModule.Initialize()
 	-- Try to setup AceDB
 	local AceDB = GetLib("AceDB-3.0")
 	
 	local defaults = GetDefaults()
+	MigrateSavedVariables(JustJunkDB)
 	if AceDB then
 		database = AceDB:New("JustJunkDB", defaults, true)
 		JustJunk.db = database
 	else
 		if not JustJunkDB then JustJunkDB = {} end
-		database = { profile = JustJunkDB }
+		database = { profile = JustJunkDB, global = {} }
 		JustJunk.Utils.TableMerge(database.profile, defaults.profile)
 		JustJunk.db = database
 	end
@@ -439,7 +462,7 @@ local function ShowSlashHelp()
 	print("  /jj overrides - Show override list counts")
 	print("  /jj bank - Pull sellable junk from the bank into your bags")
 	print("  /jj cleanup - Review and destroy very low-value junk, one click per stack")
-	print("  /jj inspect modules - Show addon/module/source status")
+	print("  /jj status - Show settings and price source status")
 	print("  /jj inspect pricing <itemLink|itemID> - Show per-source pricing diagnostics")
 	print("  /jj inspect markers - Show marker settings/mapping diagnostics")
 	print("  /jj help - Show this help")
@@ -496,7 +519,7 @@ function HandleSlashCommand(msg)
 	elseif command == "inspect" then
 		if not arg then
 			PrintSlash("Usage: /jj inspect <topic>")
-			PrintSlash("Topics: modules, pricing <itemLink|itemID>, markers")
+			PrintSlash("Topics: pricing <itemLink|itemID>, markers")
 			return
 		end
 
@@ -504,15 +527,13 @@ function HandleSlashCommand(msg)
 		topic = topic and topic:lower() or nil
 		if topicArg == "" then topicArg = nil end
 
-		if topic == "modules" then
-			ShowStatus()
-		elseif topic == "pricing" then
+		if topic == "pricing" then
 			InspectPricing(topicArg)
 		elseif topic == "markers" then
 			InspectMarkers()
 		else
 			PrintSlash("Unknown inspect topic: '" .. tostring(topic) .. "'")
-			PrintSlash("Topics: modules, pricing <itemLink|itemID>, markers")
+			PrintSlash("Topics: pricing <itemLink|itemID>, markers")
 		end
 
 	elseif command == "help" then

@@ -39,9 +39,9 @@ local autoLootActive = false
 local REPLACE_LOOT_POPUP = "JUSTJUNK_REPLACE_LOOT"
 local MAKE_ROOM_POPUP = "JUSTJUNK_MAKE_ROOM"
 local CLEANUP_POPUP = "JUSTJUNK_CLEANUP_JUNK"
-local PROACTIVE_CLEANUP_POPUP = "JUSTJUNK_PROACTIVE_CLEANUP"
 local pendingCleanup = nil
-local proactiveCleanupOffered = false
+-- Seconds between a merchant opening and the sell pass starting.
+local MERCHANT_DELAY = 0.3
 local CancelPendingLootReplacement
 local CancelCleanup
 local ShowNextCleanupItem
@@ -248,23 +248,6 @@ if StaticPopupDialogs then
 		end,
 		showAlert = true, timeout = 0, whileDead = false, hideOnEscape = true, preferredIndex = 3,
 	}
-
-	StaticPopupDialogs[PROACTIVE_CLEANUP_POPUP] = {
-		text = "Your bags have two or fewer free general-purpose slots. Review low-value junk for cleanup?",
-		button1 = "Review",
-		button2 = CANCEL,
-		OnAccept = function()
-			if CanDestroyJunk() and not lootWindowOpen and GetNumLootItems() == 0
-				and not pendingLootReplacement and not pendingCleanup
-				and JustJunk.ConfigModule.Get("merchant", "proactiveCleanup") == true
-				and JustJunk.ItemEngine.GetFreeGeneralSlots() <= 2 then
-				JustJunk.StartJunkCleanup()
-			else
-				JustJunk.Utils.Print("Cleanup review is no longer available; nothing was destroyed.")
-			end
-		end,
-		showAlert = true, timeout = 0, whileDead = false, hideOnEscape = true, preferredIndex = 3,
-	}
 end
 
 ----------------------------------------------------------------------
@@ -375,9 +358,6 @@ local function OnConfigChanged(module, key, value)
 		if key == "replaceJunkWhenFull" and value ~= true then
 			CancelPendingLootReplacement()
 		end
-		if key == "proactiveCleanup" and value ~= true and StaticPopup_Hide then
-			StaticPopup_Hide(PROACTIVE_CLEANUP_POPUP)
-		end
 
 		if key == "preferredPricingSource" and JustJunk.MarketEngine and JustJunk.MarketEngine.ClearCache then
 			JustJunk.MarketEngine.ClearCache()
@@ -387,7 +367,6 @@ local function OnConfigChanged(module, key, value)
 
 	if not module and key == "enabled" and value == false then
 		sellingActive = false
-		if StaticPopup_Hide then StaticPopup_Hide(PROACTIVE_CLEANUP_POPUP) end
 	end
 end
 
@@ -420,9 +399,7 @@ OnMerchantShow = function()
 	JustJunk.Utils.Debug("Core", "Merchant opened - starting selling process")
 	
 	-- Add a small delay before selling starts.
-	local merchantDelay = JustJunk.ConfigModule.Get("merchant", "merchantDelay") or 0.3
-	JustJunk.Utils.Debug("Core", "Using merchant delay: " .. tostring(merchantDelay) .. "s")
-	JustJunk.Utils.ScheduleOnce('merchant_start', merchantDelay, function()
+	JustJunk.Utils.ScheduleOnce('merchant_start', MERCHANT_DELAY, function()
 		if merchantSalePaused then return end
 		if not GetConfig("enabled") or not JustJunk.ConfigModule.Get("merchant", "enabled") then 
 			return 
@@ -603,22 +580,6 @@ function JustJunk.SetAutoLootActive(active)
 	autoLootActive = active == true
 end
 
-local function CheckProactiveCleanup()
-	local free = JustJunk.ItemEngine.GetFreeGeneralSlots()
-	if free > 2 then proactiveCleanupOffered = false; return end
-	if proactiveCleanupOffered or pendingCleanup or pendingLootReplacement or lootWindowOpen or autoLootActive
-		or not CanDestroyJunk() or (GetNumLootItems and GetNumLootItems() > 0)
-		or JustJunk.ConfigModule.Get("merchant", "proactiveCleanup") ~= true
-		or not (StaticPopup_Show and StaticPopupDialogs) then return end
-	local junk = JustJunk.ItemEngine.FindLowestValueJunkForCleanup()
-	if not junk then return end
-	if StaticPopup_Show(PROACTIVE_CLEANUP_POPUP) then
-		proactiveCleanupOffered = true
-	else
-		JustJunk.Utils.Print("Could not show the cleanup review; nothing was destroyed.")
-	end
-end
-
 local function HandleBagUpdate()
 	if pendingCleanup and pendingCleanup.phase == "deleting" then
 		local cleanup = pendingCleanup
@@ -760,7 +721,6 @@ local function UnregisterEvents()
 		lootWindowOpen = false
 		CancelPendingLootReplacement()
 		CancelCleanup()
-		if StaticPopup_Hide then StaticPopup_Hide(PROACTIVE_CLEANUP_POPUP) end
 		
 		for _, moduleName in ipairs(moduleList) do
 			DispatchToModule(moduleName, "OnDisable")
@@ -801,7 +761,6 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
 		return
 	elseif event == "BAG_UPDATE_DELAYED" then
 		HandleBagUpdate()
-		CheckProactiveCleanup()
 		return
 	elseif event == "LOOT_CLOSED" then
 		if pendingLootReplacement then
@@ -811,12 +770,10 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
 		autoLootActive = false
 		lootClosedAt = GetTime()
 		CancelPendingLootReplacement()
-		CheckProactiveCleanup()
 		return
 	elseif event == "LOOT_OPENED" then
 		lootWindowOpen = true
 		CancelCleanup()
-		if StaticPopup_Hide then StaticPopup_Hide(PROACTIVE_CLEANUP_POPUP) end
 		-- Let normal looting settle before checking what remains in full bags.
 		ScheduleLootReplacementCheck(0.2, false)
 		return
@@ -893,7 +850,7 @@ initFrame:SetScript("OnEvent", function(self, event, loadedAddonName)
 		JustJunk.Utils.ScheduleOnce('setup_events', 0, JustJunk.SetupEvents)
 		self:UnregisterEvent("ADDON_LOADED")
 
-		local loadMessage = "JustJunk v1.0.0 loaded"
+		local loadMessage = "JustJunk loaded"
 		if #loadedModules > 0 then
 			loadMessage = loadMessage .. " (" .. table.concat(loadedModules, ", ") .. ")"
 		end

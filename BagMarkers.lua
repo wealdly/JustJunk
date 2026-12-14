@@ -33,7 +33,6 @@ local function RefreshMarkerSettings()
     end
 
     local style = JustJunk.ConfigModule.Get("merchant", "sellMarkerStyle")
-    local enabled = JustJunk.ConfigModule.Get("merchant", "showSellMarkers")
     local merchantEnabled = JustJunk.ConfigModule.Get("merchant", "enabled")
 
     if style == "off" then
@@ -42,7 +41,7 @@ local function RefreshMarkerSettings()
         return
     end
 
-    markersEnabled = (enabled ~= false) and (merchantEnabled ~= false)
+    markersEnabled = merchantEnabled ~= false
     markerStyle = (style == "coinGlow" or style == "coinDim") and style or "coin"
 end
 
@@ -287,11 +286,9 @@ function JustJunk.BagMarkers.Initialize()
     if JustJunk.ConfigModule and JustJunk.ConfigModule.RegisterSettingListener then
         -- Every merchant setting except these affects which items are sell
         -- candidates, so repaint markers immediately when one changes. The skipped
-        -- keys are sliders that fire rapidly while dragging (and merchantDelay,
-        -- which never affects markers); their effect still shows on the next bag
-        -- update, avoiding a repaint storm mid-drag.
+        -- keys are sliders that fire rapidly while dragging; their effect still
+        -- shows on the next bag update, avoiding a repaint storm mid-drag.
         local SKIP_MARKER_REFRESH = {
-            merchantDelay = true,
             gearSafetyPercent = true,
             gearKeepAbove = true,
             consumableKeepAbove = true,
