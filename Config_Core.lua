@@ -153,6 +153,7 @@ local function BuildOptionsTable()
 		handler = JustJunk.ConfigModule,
 		childGroups = "tab",
 		args = {
+			showAdvanced = JustJunk.ConfigUI.CreateAdvancedToggle(),
 			-- Each builder returns a complete tab group (type/name/order/args).
 			-- Selling Rules stays editable when merchant automation is off, so it
 			-- can be set up beforehand; bag markers show only while it is on.

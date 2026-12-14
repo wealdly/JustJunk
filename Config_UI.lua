@@ -289,21 +289,6 @@ function JustJunk.ConfigUI.CreateGeneralOptions()
 						get = function() return Get("merchant", "enabled") end,
 						set = Set("merchant", "enabled"),
 					},
-					-- Saved for the whole account, not the profile, so a profile copy or
-					-- reset never changes how the panel looks.
-					showAdvanced = {
-						type = "toggle",
-						name = "Show Advanced Settings",
-						desc = "Show every setting. With this off, only the essentials show. Hidden settings keep their values.",
-						order = 3,
-						get = function() return JustJunk.ConfigUI.ShowingAdvanced() end,
-						set = function(_, value)
-							if not (JustJunk.db and JustJunk.db.global) then return end
-							JustJunk.db.global.showAdvanced = value == true
-							local registry = _G.LibStub and _G.LibStub("AceConfigRegistry-3.0", true)
-							if registry then registry:NotifyChange("JustJunk") end
-						end,
-					},
 				},
 			},
 			interface = {
@@ -610,7 +595,7 @@ end
 -- untiered. Paths are option keys from the tab down.
 local BASIC = {}
 for _, path in ipairs({
-	"general.main.enabled", "general.main.merchantEnabled", "general.main.showAdvanced",
+	"general.main.enabled", "general.main.merchantEnabled",
 	"general.interface.minimapButton", "general.interface.sellMarkerStyle",
 	"general.interface.showDecisionTooltips",
 	"selling.behavior.sellGreyJunk", "selling.behavior.replaceJunkWhenFull", "selling.behavior.cleanupJunk",
@@ -735,6 +720,26 @@ local function Tier(args, prefix)
 		end
 	end
 	return anyBasic, pageControls
+end
+
+-- Show Advanced Settings changes the panel, not JustJunk, so Config_Core puts it at the
+-- root, which Ace draws above the tabs. Saved for the whole account, not the profile, so a
+-- profile copy or reset never changes how the panel looks.
+function JustJunk.ConfigUI.CreateAdvancedToggle()
+	return {
+		type = "toggle",
+		name = "Show Advanced Settings",
+		desc = "Show every setting. With this off, only the essentials show. Hidden settings keep their values.",
+		width = "full",
+		order = 0,
+		get = function() return JustJunk.ConfigUI.ShowingAdvanced() end,
+		set = function(_, value)
+			if not (JustJunk.db and JustJunk.db.global) then return end
+			JustJunk.db.global.showAdvanced = value == true
+			local registry = _G.LibStub and _G.LibStub("AceConfigRegistry-3.0", true)
+			if registry then registry:NotifyChange("JustJunk") end
+		end,
+	}
 end
 
 function JustJunk.ConfigUI.ApplyTiers(tabs)

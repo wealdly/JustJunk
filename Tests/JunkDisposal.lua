@@ -4236,6 +4236,24 @@ local function IsHidden(node)
 	return hidden == true
 end
 
+tests["Show Advanced Settings is registered above the tabs and survives the tiers"] = function()
+	local e = NewEnvironment()
+	local registered
+	e.LibStub = function(name)
+		if name == "AceConfigRegistry-3.0" then
+			return { RegisterOptionsTable = function(_, app, options) if app == "JustJunk" then registered = options end end }
+		elseif name == "AceConfigDialog-3.0" then
+			return { AddToBlizOptions = function() end }
+		end
+	end
+	LoadRealConfig(e)
+	assert(registered and registered.childGroups == "tab", "options registered as tabs")
+	local toggle = registered.args.showAdvanced
+	assert(toggle and toggle.type == "toggle" and toggle.width == "full", "toggle at the root, drawn above the tabs")
+	assert(not IsHidden(toggle), "toggle shown in simple mode")
+	assert(registered.args.general.args.main.args.showAdvanced == nil, "not among the Main Controls")
+end
+
 tests["settings panel shows the basics and hides the rest until Show Advanced Settings is on"] = function()
 	local e = NewEnvironment()
 	LoadRealConfig(e)
@@ -4243,7 +4261,7 @@ tests["settings panel shows the basics and hides the rest until Show Advanced Se
 	e.jj.ConfigUI.ApplyTiers(tabs)
 	local general, selling = tabs.general.args, tabs.selling.args
 	local basic = {
-		general.main, general.main.args.enabled, general.main.args.merchantEnabled, general.main.args.showAdvanced,
+		general.main, general.main.args.enabled, general.main.args.merchantEnabled,
 		general.interface, general.interface.args.minimapButton, general.interface.args.sellMarkerStyle,
 		general.interface.args.showDecisionTooltips,
 		selling.behavior, selling.behavior.args.sellGreyJunk, selling.behavior.args.replaceJunkWhenFull,
@@ -4275,8 +4293,12 @@ tests["settings panel shows the basics and hides the rest until Show Advanced Se
 	selling.behavior.args.keepCraftingMaterials.set({}, true)
 	assert(selling.behavior.args.enableGear.get() == true and selling.behavior.args.keepCraftingMaterials.get() == true)
 
-	general.main.args.showAdvanced.set({}, true)
-	assert(e.jj.db.global.showAdvanced == true and general.main.args.showAdvanced.get() == true)
+	-- The switch changes the panel, not JustJunk: it sits above the tabs, apart from the settings.
+	assert(general.main.args.showAdvanced == nil, "not among the Main Controls")
+	local toggle = e.jj.ConfigUI.CreateAdvancedToggle()
+	assert(toggle.type == "toggle" and toggle.width == "full" and not IsHidden(toggle))
+	toggle.set({}, true)
+	assert(e.jj.db.global.showAdvanced == true and toggle.get() == true)
 	for index, node in ipairs(advanced) do assert(not IsHidden(node), "advanced " .. index .. " still hidden") end
 	-- A control's own hidden rule still applies: WoW Forever has no warband bank.
 	assert(IsHidden(general.interface.args.bankPullWarband) == e.jj.IS_FOREVER)

@@ -86,13 +86,13 @@ When in doubt, it keeps: if no price addon is there to value an item, or its typ
 
 ## Configuration
 
-Options are organized into tabs. Each shows the essentials; tick **Show Advanced Settings** on
-the General tab (saved for the whole account) to see every option. Hidden settings keep their
+Options are organized into tabs. Each shows the essentials; tick **Show Advanced Settings** above
+the tabs (saved for the whole account) to see every option. Hidden settings keep their
 values.
 
 | Tab | Purpose |
 |-----|---------|
-| **General** | Master enable, merchant automation, Show Advanced Settings and interface options |
+| **General** | Master enable, merchant automation and interface options |
 | **Selling Rules** | Price source, per-category rules, junk cleanup and individual manual overrides |
 | **Profiles** | AceDB profiles |
 
