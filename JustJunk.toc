@@ -1,5 +1,5 @@
 ## Interface: 120107, 16001
-## Title: JustJunk
+## Title: JustJunk |cff00ff00v1.6.1|r
 ## Notes: Intelligent junk selling with market price awareness
 ## Author: wealdly
 ## Version: 1.6.1
