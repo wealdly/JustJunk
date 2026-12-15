@@ -729,7 +729,7 @@ function JustJunk.ConfigUI.CreateAdvancedToggle()
 	return {
 		type = "toggle",
 		name = "Show Advanced Settings",
-		desc = "Show every setting. With this off, only the essentials show. Hidden settings keep their values.",
+		desc = "Show every setting, including fine tuning. Settings you have changed keep working either way. Applies to your whole account.",
 		width = "full",
 		order = 0,
 		get = function() return JustJunk.ConfigUI.ShowingAdvanced() end,
