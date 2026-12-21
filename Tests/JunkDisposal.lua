@@ -2159,7 +2159,7 @@ local function Consumables(forever, entries, helper)
 	local wellFed = {}
 	for slot, entry in ipairs(entries) do
 		local options = entry[3] or {}
-		local id = 100 + slot
+		local id = 100 + (options.sameAs or slot)
 		local bagSlot, item = PutItemOf(e, slot, id, options.class or 0, options.subClass or 5,
 			options.vendor or 1, options.quality or 1, options.price, options.count or 1)
 		bagSlot.bound = options.bound
@@ -2176,7 +2176,7 @@ local function AssertDecisions(name, e, expected)
 	for slot, want in ipairs(expected) do
 		local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, slot)
 		local label = name .. ", slot " .. slot .. ": " .. tostring(reason)
-		assert(sell == (want == "outgrown consumable" or want == "sell"), label)
+		assert(sell == (want == "outgrown consumable" or want == "extra stack" or want == "sell"), label)
 		assert(want == "sell" or reason == want, label)
 	end
 end
@@ -2242,6 +2242,52 @@ tests["outgrown consumables need four times the auction profit, crafting materia
 		e.settings.craftReagents = { ["Player-alt"] = { [171] = { [101] = 0 } } }
 	end), "a reagent for any of your characters is never outgrown")
 	assert(Keeps({ 6, "Food", { class = 7, subClass = 9, price = 8, count = 20 } }), "trade goods have no level rule")
+end
+
+tests["only the largest stack of your best consumable is kept"] = function()
+	local food = function(count, extra)
+		local options = { subClass = 5, count = count }
+		for k, v in pairs(extra or {}) do options[k] = v end
+		return { 15, "Food", options }
+	end
+	AssertDecisions("a full and a partial stack", Consumables(nil, { food(20), food(7, { sameAs = 1 }) }),
+		{ "best of its type", "extra stack" })
+	AssertDecisions("two full stacks", Consumables(nil, { food(20), food(20, { sameAs = 1 }) }),
+		{ "best of its type", "extra stack" })
+	AssertDecisions("the larger stack is kept wherever it sits", Consumables(nil, { food(4), food(20, { sameAs = 1 }) }),
+		{ "extra stack", "best of its type" })
+	-- Being Well Fed food, the helper's recovery pick or soulbound keeps one stack, not every stack.
+	AssertDecisions("helper pick", Consumables(true, {
+		food(20, { wellFed = true, bound = true }), food(7, { sameAs = 1, wellFed = true, bound = true }),
+	}, { GetBestRecoveryItem = function(kind) return kind == "food" and 101 or nil end }),
+		{ "pre-pull buff food", "extra stack" })
+	-- An extra stack worth clearly more on the auction house is kept: 1s 12c over the 1s bar.
+	local e = Consumables(true, { food(20), food(20, { sameAs = 1, price = 9 }) })
+	local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 2)
+	assert(not sell, "valuable extra stack: " .. tostring(reason))
+	-- Only the best: two stacks of a lesser food are judged as before (93c is over 25c).
+	e = Consumables(true, { food(20), { 7, "Food", { subClass = 5, count = 20, price = 8 } },
+		{ 7, "Food", { subClass = 5, count = 20, price = 8, sameAs = 2 } } })
+	AssertDecisions("lesser food", e, { "best of its type" })
+	sell = e.jj.ItemEngine.GetBagSlotDecision(0, 3)
+	assert(not sell, "a lesser food's second stack keeps its usual rules")
+end
+
+tests["a stack moved since the last bag scan is kept, never sold as extra"] = function()
+	local e = Consumables(nil, { { 15, "Food", { subClass = 5, count = 7 } },
+		{ 15, "Food", { subClass = 5, count = 20, sameAs = 1 } } })
+	e.jj.ItemEngine.Initialize()
+	assert(e.jj.ItemEngine.GetBagSlotDecision(0, 1), "the scan sees slot 1 as the smaller stack")
+	-- The player swaps the stacks before the cached scan expires.
+	e.bags[0][1].stackCount, e.bags[0][2].stackCount = 20, 7
+	local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+	assert(not sell, "the 20 now in slot 1: " .. tostring(reason))
+	-- Bags settle: a fresh scan sees the new layout.
+	e.Fire("BAG_UPDATE_DELAYED")
+	sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+	assert(not sell and reason == "best of its type", tostring(reason))
+	sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 2)
+	assert(sell and reason == "extra stack", tostring(reason))
 end
 
 tests["only types whose best is protected can be outgrown"] = function()

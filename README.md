@@ -30,7 +30,7 @@ When in doubt, it keeps: if no price addon is there to value an item, or its typ
 - Per-category evaluation for gear, consumables, trade goods, and recipes
 - Each category has its own enable toggle, max quality, and "keep if AH profit is above X gold" value
 - Recipes are only sold once you already know them
-- Your best food, drink, bandage and potion of each type (health, mana and so on) is always kept, however low its level
+- Your best food, drink, bandage and potion of each type (health, mana and so on) is always kept, however low its level. One stack of it: smaller extra stacks in your bags are sold unless they make four times the usual auction profit
 - Consumables you have outgrown (required level 10 or more below yours, with a better one of the same type in your bags) lose their automatic keeps and need four times the usual auction profit to stay. Crafting materials have no level rule
 - Soulbound, BoA, and BoW protection - account-bound items are kept unless they're grey consumables/trade goods
 - Reagents and enchanting materials are evaluated alongside trade goods; soulbound crafting materials are protected
