@@ -99,6 +99,7 @@ read_globals = {
   "UnitClass",
   "UnitGUID",
   "UnitIsDeadOrGhost",
+  "UnitLevel",
   "WOW_PROJECT_CAMELOT",
   "WOW_PROJECT_ID",
 }

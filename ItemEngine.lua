@@ -321,7 +321,7 @@ local function CreateItemData(bag, slot, containerInfo, allowWorthless)
 	
 	-- Note: GetItemInfo's 8th return is the item's MAX stack size, not the count
 	-- in this slot. Use containerInfo.stackCount for the actual per-slot quantity.
-	local name, _, quality, _, _, _, _, maxStack, equipSlot, _, vendorPrice, classID, subClassID, bindType = C_Item.GetItemInfo(containerInfo.hyperlink)
+	local name, _, quality, _, requiredLevel, _, _, maxStack, equipSlot, _, vendorPrice, classID, subClassID, bindType = C_Item.GetItemInfo(containerInfo.hyperlink)
 	
 	if not name or not classID or not vendorPrice or (vendorPrice <= 0 and not allowWorthless) then return nil end
 	if allowWorthless and (not maxStack or maxStack < 1 or quality == nil or bindType == nil
@@ -340,6 +340,7 @@ local function CreateItemData(bag, slot, containerInfo, allowWorthless)
 		itemLink = containerInfo.hyperlink,
 		quality = quality or 0,
 		itemLevel = C_Item.GetCurrentItemLevel(location) or 0,
+		requiredLevel = requiredLevel or 0,
 		vendorPrice = vendorPrice or 0,
 		classID = classID,
 		subClassID = subClassID or 0,
@@ -946,11 +947,131 @@ local function DisenchantReason(enchanting)
 	return "disenchant for enchanting materials"
 end
 
+-- Consumables of one type share the name of their use spell: nearly every food is
+-- "Food" and every water "Drink", potions are "Healing Potion" and "Restore Mana",
+-- bandages "First Aid" (checked in both clients' item data). Names are only compared
+-- with each other, so the client's language does not matter. One with a name of its
+-- own is a type of its own, and so always the best of it.
+--
+-- For each type in the bags: the best one usable now, and the best one overall (food
+-- for a later level). Higher required level wins, then item level, then the bigger
+-- stack. Cached briefly, since every consumable slot asks.
+local CONSUMABLE_SUBCLASS = Enum.ItemConsumableSubclass or {}
+local RECOVERY_SUBCLASSES = {
+	[CONSUMABLE_SUBCLASS.Potion or 1] = true,
+	[CONSUMABLE_SUBCLASS.Fooddrink or 5] = true,
+	[CONSUMABLE_SUBCLASS.Bandage or 7] = true,
+}
+local BEST_CONSUMABLES_TTL = 2
+local bestConsumables, bestConsumablesAt = nil, nil
+
+local function GetConsumableType(itemLink)
+	local ok, spellName = pcall(C_Item.GetItemSpell, itemLink)
+	return ok and type(spellName) == "string" and spellName or nil
+end
+
+local function IsBetterConsumable(candidate, current)
+	if not current then return true end
+	if candidate.requiredLevel ~= current.requiredLevel then return candidate.requiredLevel > current.requiredLevel end
+	if candidate.itemLevel ~= current.itemLevel then return candidate.itemLevel > current.itemLevel end
+	return candidate.count > current.count
+end
+
+local function BuildBestConsumables()
+	local owned = {}
+	for bag, slot in JustJunk.Utils.IterateBagSlots() do
+		local info = C_Container.GetContainerItemInfo(bag, slot)
+		if info and info.hyperlink and info.itemID then
+			local _, _, quality, itemLevel, requiredLevel, _, _, _, _, _, _, classID, subClassID = C_Item.GetItemInfo(info.hyperlink)
+			-- An item marked to sell is going: it is no one's best.
+			if classID == JustJunk.ITEM_CLASS.CONSUMABLE and quality and quality > 0
+				and GetOverrideMode(info.itemID) ~= "sell" then
+				local entry = owned[info.itemID]
+				if not entry then
+					entry = { itemID = info.itemID, link = info.hyperlink, itemLevel = itemLevel or 0,
+						requiredLevel = requiredLevel or 0, recovery = RECOVERY_SUBCLASSES[subClassID], count = 0 }
+					owned[info.itemID] = entry
+				end
+				entry.count = entry.count + (info.stackCount or 1)
+			end
+		end
+	end
+
+	local playerLevel = UnitLevel("player") or 0
+	local types = {}
+	for _, entry in pairs(owned) do
+		local name = GetConsumableType(entry.link)
+		if name then
+			local best = types[name] or {}
+			types[name] = best
+			best.recovery = best.recovery or entry.recovery
+			if IsBetterConsumable(entry, best.overall) then best.overall = entry end
+			if entry.requiredLevel <= playerLevel and IsBetterConsumable(entry, best.usable) then best.usable = entry end
+		end
+	end
+	return types
+end
+
+local function GetBestOfType(itemData)
+	local now = GetTime()
+	if not bestConsumables or (now - bestConsumablesAt) > BEST_CONSUMABLES_TTL then
+		local ok, types = pcall(BuildBestConsumables)
+		if not ok then JustJunk.Utils.Debug("Item", "Consumable scan failed: " .. tostring(types)) end
+		bestConsumables, bestConsumablesAt = ok and types or {}, now
+	end
+	local name = GetConsumableType(itemData.itemLink)
+	return name and bestConsumables[name] or nil
+end
+
+-- True for the health, mana, food, drink or bandage you would reach for: never sold,
+-- however low its level, so a sale can't leave you without.
+local function IsBestRecoveryConsumable(itemData)
+	if itemData.classID ~= JustJunk.ITEM_CLASS.CONSUMABLE or itemData.quality == 0 then return false end
+	local best = GetBestOfType(itemData)
+	if not (best and best.recovery) then return false end
+	return (best.usable ~= nil and best.usable.itemID == itemData.itemID)
+		or (best.overall ~= nil and best.overall.itemID == itemData.itemID)
+end
+
+-- A reagent for a recipe of any of the player's characters (as learned from their
+-- profession windows), or one the game flags (Retail; no Forever consumable is).
+local function IsKnownReagent(itemData)
+	if select(17, C_Item.GetItemInfo(itemData.itemLink)) == true then return true end
+	for _, professions in pairs(JustJunk.ConfigModule.Get("merchant", "craftReagents") or {}) do
+		for _, reagents in pairs(professions) do
+			if reagents[itemData.itemID] then return true end
+		end
+	end
+	return false
+end
+
+-- A consumable is outgrown when its required level is a full tier below yours (food
+-- and drink come in tiers 10 levels apart) and you carry a better usable one of its
+-- type. Only potions, food, drink and bandages: their best is always kept, so
+-- outgrowing one can never leave you with none of the type. Its automatic keeps then lapse, and only a clearly better auction profit (this
+-- many times the keep-above value) saves it. Without a required level (Light of Elune,
+-- fishing lures) the level says nothing about its use, so it is never outgrown.
+-- Neither is a crafting reagent, which can be worth using at any level.
+local OUTGROWN_LEVELS = 10
+local OUTGROWN_KEEP_ABOVE_FACTOR = 4
+
+local function IsOutgrownConsumable(itemData)
+	if itemData.classID ~= JustJunk.ITEM_CLASS.CONSUMABLE then return false end
+	local requiredLevel = itemData.requiredLevel or 0
+	if requiredLevel <= 0 or requiredLevel > (UnitLevel("player") or 0) - OUTGROWN_LEVELS then return false end
+	local best = GetBestOfType(itemData)
+	if not (best and best.recovery and best.usable and best.usable.requiredLevel > requiredLevel) then
+		return false
+	end
+	return not IsKnownReagent(itemData)
+end
+
 -- Consumables the character's combat helper (JustAC-SpellDB) would offer: every
 -- Well Fed buff food, and its current best owned pick for recovery (food, drink,
 -- bandage), healing potion, and each pre-pull buff (flask or elixir, scroll, weapon
 -- coating). The picks walk long lists, so they are cached briefly rather than
--- recomputed for every bag slot.
+-- recomputed for every bag slot. Being Well Fed food is not enough once outgrown;
+-- a pick is what you would use right now, so it is kept at any level.
 local RECOMMENDED_TTL = 2
 local recommendedItems, recommendedAt = nil, nil
 
@@ -982,12 +1103,13 @@ local function BuildRecommendedItems(spellDB)
 	return picks
 end
 
-local function GetRecommendedReason(itemID)
+local function GetRecommendedReason(itemData)
+	local itemID = itemData.itemID
 	local libStub = rawget(_G, "LibStub")
 	local spellDB = libStub and libStub("JustAC-SpellDB", true)
 	if not (spellDB and itemID) then return nil end
 	if type(spellDB.GetPrecombatBuffCategory) == "function"
-		and spellDB.GetPrecombatBuffCategory(itemID) == "food" then
+		and spellDB.GetPrecombatBuffCategory(itemID) == "food" and not IsOutgrownConsumable(itemData) then
 		return "pre-pull buff food"
 	end
 	local now = GetTime()
@@ -1003,9 +1125,12 @@ end
 -- of one until 60; past that, the dust and essences are what the leveling enchants
 -- use. Shared by selling and Make Room so neither can drop such items.
 local function GetSkillKeepReason(itemData)
-	local recommended = GetRecommendedReason(itemData.itemID)
+	local recommended = GetRecommendedReason(itemData)
 	if recommended then
 		return recommended
+	end
+	if IsBestRecoveryConsumable(itemData) then
+		return "best of its type"
 	end
 	local toolUser = GetProfessionToolUser(itemData)
 	if toolUser then
@@ -1023,7 +1148,7 @@ local function GetSkillKeepReason(itemData)
 			-- "Can't be auctioned" is not "worthless": Forever's soulbound consumables
 			-- are quest and battleground rewards (potions, rations, Light of Elune)
 			-- that only this character can use and a vendor buys for copper.
-			if restriction ~= "other" and itemData.quality > 0
+			if restriction ~= "other" and itemData.quality > 0 and not IsOutgrownConsumable(itemData)
 				and (itemData.isSoulbound or itemData.bindType == JustJunk.BIND_TYPE.PICKUP) then
 				return "soulbound consumable"
 			end
@@ -1518,7 +1643,13 @@ local function EvaluateCategory(itemData, rule)
 		end
 	end
 
-	local shouldSell, reason, source = CheckAuctionValue(itemData, categorySettings.keepAbove, rule.valuePerSlot)
+	local keepAbove = categorySettings.keepAbove
+	if IsOutgrownConsumable(itemData) then
+		keepAbove = keepAbove * OUTGROWN_KEEP_ABOVE_FACTOR
+		decidingReason = decidingReason or "outgrown consumable"
+	end
+
+	local shouldSell, reason, source = CheckAuctionValue(itemData, keepAbove, rule.valuePerSlot)
 	-- The source goes back with a keep too: GetStaleAuctionValue reads it.
 	if not shouldSell then return false, reason, source end
 

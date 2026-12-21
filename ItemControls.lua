@@ -28,6 +28,7 @@ local REASON_TEXT = {
 	["not worth the AH trip"] = "low AH value",
 	["recipe already known"] = "already known",
 	["manual sell override"] = "marked to sell",
+	["outgrown consumable"] = "outgrown",
 	["soulbound item - auction value irrelevant"] = false,
 	["quest loot replacement"] = false,
 	-- keep
@@ -51,6 +52,7 @@ local REASON_TEXT = {
 	["pre-pull buff food"] = "buff food",
 	["pre-pull buff"] = "buff item",
 	["best healing item"] = "healing item",
+	["best of its type"] = "best you have",
 	["recovery food"] = "recovery food",
 	["recovery drink"] = "recovery drink",
 	["recovery bandage"] = "bandage",

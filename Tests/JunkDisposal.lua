@@ -31,6 +31,7 @@ local function NewEnvironment(forever)
 	env.InCombatLockdown = function() return env.combat end
 	env.GetProfessions = function() end
 	env.UnitClass = function() return "Mage", "MAGE" end
+	env.UnitLevel = function() return env.level or 1 end
 	env.GetAverageItemLevel = function() return 100 end
 	-- Engines cache this at load, so tests set env.equipped (slot -> link) instead of replacing it.
 	env.GetInventoryItemLink = function(_, slot) return env.equipped and env.equipped[slot] end
@@ -76,12 +77,16 @@ local function NewEnvironment(forever)
 			if type(link) == "number" then link = "item:" .. link end
 			local item = env.items[link]
 			if item and not item.uncached then
-				return "Item " .. item.id, link, item.quality, 1, 1, "", "",
+				return "Item " .. item.id, link, item.quality, 1, item.reqLevel or 1, "", "",
 					item.maxStack, item.equipSlot or "", 0, item.vendor, item.classID,
 					0, item.bindType or 0
 			end
 		end,
 		IsBound = function(location) return env.bags[location.bag][location.slot].bound end,
+		GetItemSpell = function(link)
+			local item = env.items[type(link) == "number" and ("item:" .. link) or link]
+			if item and item.useSpell then return item.useSpell, 1 end
+		end,
 		GetCurrentItemLevel = function(location)
 			return env.items[env.bags[location.bag][location.slot].hyperlink].level or 1
 		end,
@@ -2143,6 +2148,118 @@ tests["food and drink recommended before combat are kept"] = function()
 	assert(not junk or junk.itemID == 117, "make room never offers recommended food")
 	e = Env(false)
 	assert(e.jj.ItemEngine.GetBagSlotDecision(0, 1), "without the checklist nothing changes")
+end
+
+-- A level 16 character carrying one consumable per entry, in slot order:
+-- { required level, use spell, options }. Item 100 + slot; the pre-pull checklist
+-- knows items marked wellFed. No auction prices unless given.
+local function Consumables(forever, entries, helper)
+	local e = NewEnvironment(forever)
+	e.level = 16
+	local wellFed = {}
+	for slot, entry in ipairs(entries) do
+		local options = entry[3] or {}
+		local id = 100 + slot
+		local bagSlot, item = PutItemOf(e, slot, id, options.class or 0, options.subClass or 5,
+			options.vendor or 1, options.quality or 1, options.price, options.count or 1)
+		bagSlot.bound = options.bound
+		item.reqLevel, item.useSpell = entry[1], entry[2]
+		wellFed[id] = options.wellFed
+	end
+	helper = helper or {}
+	helper.GetPrecombatBuffCategory = function(id) return wellFed[id] and "food" or nil end
+	e.LibStub = function(name) return name == "JustAC-SpellDB" and helper or nil end
+	return e
+end
+
+local function AssertDecisions(name, e, expected)
+	for slot, want in ipairs(expected) do
+		local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, slot)
+		local label = name .. ", slot " .. slot .. ": " .. tostring(reason)
+		assert(sell == (want == "outgrown consumable" or want == "sell"), label)
+		assert(want == "sell" or reason == want, label)
+	end
+end
+
+tests["the best consumable of each type you carry is kept, whatever its level"] = function()
+	local P, F, B = { subClass = 1 }, { subClass = 5 }, { subClass = 7 }
+	-- Every one is far below level 16, but each is the best of its type.
+	AssertDecisions("one of each", Consumables(nil, {
+		{ 3, "Healing Potion", P }, { 5, "Restore Mana", P }, { 5, "Food", F }, { 1, "Drink", F }, { 0, "First Aid", B },
+	}), { "best of its type", "best of its type", "best of its type", "best of its type", "best of its type" })
+	-- A lower tier goes only because a better usable one is there. Food for a later level
+	-- is kept as well, but does not make today's food outgrown: you can't eat it yet.
+	AssertDecisions("tiers", Consumables(nil, {
+		{ 1, "Food", F }, { 5, "Food", F }, { 25, "Food", F }, { 1, "Drink", F },
+	}), { "outgrown consumable", "best of its type", "best of its type", "best of its type" })
+	-- Close to your level is not outgrown, even next to something better.
+	AssertDecisions("near your level", Consumables(nil, {
+		{ 7, "Food", { subClass = 5, wellFed = true } }, { 15, "Food", F },
+	}), { "pre-pull buff food", "best of its type" })
+	-- Grey food is junk, never the best of its type.
+	AssertDecisions("grey", Consumables(nil, {
+		{ 5, "Food", F }, { 15, "Food", { subClass = 5, quality = 0 } },
+	}), { "best of its type", "sell" })
+end
+
+tests["outgrown consumables lose their automatic keeps once something better is carried"] = function()
+	local better = { 15, "Food", { subClass = 5 } }
+	AssertDecisions("well fed", Consumables(nil, { { 6, "Food", { wellFed = true } }, better }),
+		{ "outgrown consumable" })
+	AssertDecisions("no required level", Consumables(nil, { { 0, "Food", { wellFed = true } }, better }),
+		{ "pre-pull buff food" })
+	-- What the helper would have you use now is kept at any level.
+	AssertDecisions("helper picks", Consumables(nil, {
+		{ 6, "Food", {} }, better, { 1, "Strength", { subClass = 2 } }, { 11, "Strength", { subClass = 2 } },
+	}, {
+		GetBestRecoveryItem = function(kind) return kind == "food" and 101 or nil end,
+		GetPrecombatBuffCategories = function() return { "flask" } end,
+		GetBestOwnedBuff = function() return { id = 103 } end,
+	}), { "recovery food", "best of its type", "pre-pull buff", "sell" })
+	-- Soulbound consumables are kept on WoW Forever only.
+	AssertDecisions("soulbound", Consumables(true, { { 6, "Food", { bound = true } }, better }),
+		{ "outgrown consumable" })
+	AssertDecisions("soulbound, nothing better", Consumables(true, { { 6, "Light", { bound = true, subClass = 8 } }, better }),
+		{ "soulbound consumable" })
+end
+
+tests["outgrown consumables need four times the auction profit, crafting materials do not"] = function()
+	-- WoW Forever: 25c keep-above, about 39c of sale cost. 20 units, 1c vendor each.
+	local better = { 15, "Food", { subClass = 5 } }
+	local function Keeps(entry, setup)
+		local e = Consumables(true, { entry, better })
+		if setup then setup(e) end
+		e.jj.ItemEngine.RefreshSessionSettings()
+		return not e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+	end
+	assert(Keeps({ 7, "Food", { price = 8, count = 20 } }), "near your level: 93c is over 25c")
+	assert(not Keeps({ 6, "Food", { price = 8, count = 20 } }), "outgrown: 93c is under 1s")
+	assert(Keeps({ 6, "Food", { price = 9, count = 20 } }), "outgrown: 1s 12c is over 1s")
+	assert(Keeps({ 6, "Food", { price = 8, count = 20 } }, function(e)
+		e.settings.consumableKeepAbove = 20
+	end), "the bar follows the player's own threshold")
+	assert(Keeps({ 6, "Food", { price = 8, count = 20 } }, function(e)
+		e.settings.craftReagents = { ["Player-alt"] = { [171] = { [101] = 0 } } }
+	end), "a reagent for any of your characters is never outgrown")
+	assert(Keeps({ 6, "Food", { class = 7, subClass = 9, price = 8, count = 20 } }), "trade goods have no level rule")
+end
+
+tests["only types whose best is protected can be outgrown"] = function()
+	-- Scrolls have no best-of-type keep, so a better scroll can still sell: the lower
+	-- one keeps its usual rules (93c of profit is over 25c) rather than going too.
+	local scroll = { subClass = 4, price = 8, count = 20 }
+	local e = Consumables(true, { { 6, "Stamina", scroll }, { 15, "Stamina", { subClass = 4, count = 20 } } })
+	local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+	assert(not sell, "lower scroll: " .. tostring(reason))
+end
+
+tests["a better consumable marked to sell does not make the others outgrown"] = function()
+	local e = Consumables(nil, { { 5, "Food", { subClass = 5 } }, { 15, "Food", { subClass = 5 } } })
+	e.settings.forceSellItems[102] = true
+	e.jj.ItemEngine.RefreshSessionSettings()
+	local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+	assert(not sell and reason == "best of its type", "the food left after the sale: " .. tostring(reason))
+	assert(e.jj.ItemEngine.GetBagSlotDecision(0, 2), "the marked food still sells")
 end
 
 local FUTURE_UPGRADE = { status = "upgrade", isUpgrade = true, requirementsNotMet = true }
