@@ -2156,7 +2156,7 @@ end
 local function Consumables(forever, entries, helper)
 	local e = NewEnvironment(forever)
 	e.level = 16
-	local wellFed = {}
+	local wellFed, buffFood = {}, {}
 	for slot, entry in ipairs(entries) do
 		local options = entry[3] or {}
 		local id = 100 + (options.sameAs or slot)
@@ -2165,9 +2165,15 @@ local function Consumables(forever, entries, helper)
 		bagSlot.bound = options.bound
 		item.reqLevel, item.useSpell = entry[1], entry[2]
 		wellFed[id] = options.wellFed
+		if options.wellFed and not options.sameAs then
+			local stat = options.stat or "stamina"
+			if options.stat == false then stat = nil end
+			buffFood[#buffFood + 1] = { id = id, stat = stat }
+		end
 	end
 	helper = helper or {}
 	helper.GetPrecombatBuffCategory = function(id) return wellFed[id] and "food" or nil end
+	helper.GetPrecombatBuffItems = function(category) return category == "food" and buffFood or nil end
 	e.LibStub = function(name) return name == "JustAC-SpellDB" and helper or nil end
 	return e
 end
@@ -2204,8 +2210,11 @@ end
 
 tests["outgrown consumables lose their automatic keeps once something better is carried"] = function()
 	local better = { 15, "Food", { subClass = 5 } }
-	AssertDecisions("well fed", Consumables(nil, { { 6, "Food", { wellFed = true } }, better }),
-		{ "outgrown consumable" })
+	-- Buff food is outgrown by better buff food; regular food is a type of its own.
+	AssertDecisions("well fed", Consumables(nil, { { 6, "Food", { wellFed = true } },
+		{ 15, "Food", { subClass = 5, wellFed = true } } }), { "outgrown consumable" })
+	AssertDecisions("well fed beside regular food", Consumables(nil, { { 6, "Food", { wellFed = true } }, better }),
+		{ "pre-pull buff food" })
 	AssertDecisions("no required level", Consumables(nil, { { 0, "Food", { wellFed = true } }, better }),
 		{ "pre-pull buff food" })
 	-- What the helper would have you use now is kept at any level.
@@ -2271,6 +2280,33 @@ tests["only the largest stack of your best consumable is kept"] = function()
 	AssertDecisions("lesser food", e, { "best of its type" })
 	sell = e.jj.ItemEngine.GetBagSlotDecision(0, 3)
 	assert(not sell, "a lesser food's second stack keeps its usual rules")
+end
+
+tests["buff food and regular food sharing a spell name each keep a stack"] = function()
+	-- Both eat with "Food". The cheap regular food is higher level; the buff food is
+	-- what the helper lists as Well Fed.
+	local entries = {
+		{ 5, "Food", { subClass = 5, count = 20, wellFed = true } },
+		{ 5, "Food", { subClass = 5, count = 7, sameAs = 1, wellFed = true } },
+		{ 15, "Food", { subClass = 5, count = 20 } },
+		{ 15, "Food", { subClass = 5, count = 6, sameAs = 3 } },
+	}
+	AssertDecisions("with the helper", Consumables(nil, entries),
+		{ "pre-pull buff food", "extra stack", "best of its type", "extra stack" })
+end
+
+tests["buff food of each stat is its own type"] = function()
+	-- A low speed food stays beside higher stamina food; a low stamina food goes.
+	AssertDecisions("speed beside stamina", Consumables(nil, {
+		{ 5, "Food", { subClass = 5, wellFed = true, stat = "speed" } },
+		{ 5, "Food", { subClass = 5, wellFed = true, stat = "stamina" } },
+		{ 15, "Food", { subClass = 5, wellFed = true, stat = "stamina" } },
+	}), { "pre-pull buff food", "outgrown consumable", "pre-pull buff food" })
+	-- A buff food listed with no stat could buff anything: never outgrown by another.
+	AssertDecisions("unknown stats", Consumables(nil, {
+		{ 5, "Food", { subClass = 5, wellFed = true, stat = false } },
+		{ 15, "Food", { subClass = 5, wellFed = true, stat = false } },
+	}), { "pre-pull buff food", "pre-pull buff food" })
 end
 
 tests["a stack moved since the last bag scan is kept, never sold as extra"] = function()

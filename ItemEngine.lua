@@ -953,6 +953,11 @@ end
 -- with each other, so the client's language does not matter. One with a name of its
 -- own is a type of its own, and so always the best of it.
 --
+-- Buff food the pre-pull helper lists as Well Fed is a type of its own for each stat it
+-- gives, apart from regular food with the same spell name (both clients share "Food"
+-- between the two). The cheap stack you eat, and a low food kept only for its buff (Retail's
+-- speed foods), are each kept beside higher food that buffs something else.
+--
 -- For each type in the bags: the best one usable now, and the best one overall (food
 -- for a later level). Higher required level wins, then item level, then the bigger
 -- stack. Cached briefly, since every consumable slot asks.
@@ -965,9 +970,37 @@ local RECOVERY_SUBCLASSES = {
 local BEST_CONSUMABLES_TTL = 2
 local bestConsumables, bestConsumablesAt = nil, nil
 
-local function GetConsumableType(itemLink)
+local buffFoodStats = nil
+
+-- The stat a buff food gives, from the helper's food list (fixed for the session). A food
+-- listed with no stat is its own type: its buff is unknown, so nothing outgrows it.
+local function GetBuffFoodStat(spellDB, itemID)
+	if not buffFoodStats then
+		buffFoodStats = {}
+		if type(spellDB.GetPrecombatBuffItems) == "function" then
+			local ok, items = pcall(spellDB.GetPrecombatBuffItems, "food")
+			for _, entry in ipairs(ok and type(items) == "table" and items or {}) do
+				if type(entry) == "table" and entry.id then
+					buffFoodStats[entry.id] = type(entry.stat) == "string" and entry.stat or ("item " .. entry.id)
+				end
+			end
+		end
+	end
+	return buffFoodStats[itemID] or ("item " .. tostring(itemID))
+end
+
+local function GetConsumableType(itemLink, itemID)
 	local ok, spellName = pcall(C_Item.GetItemSpell, itemLink)
-	return ok and type(spellName) == "string" and spellName or nil
+	if not (ok and type(spellName) == "string") then return nil end
+	local libStub = rawget(_G, "LibStub")
+	local spellDB = libStub and libStub("JustAC-SpellDB", true)
+	if spellDB and type(spellDB.GetPrecombatBuffCategory) == "function" then
+		local isBuffOk, category = pcall(spellDB.GetPrecombatBuffCategory, itemID)
+		if isBuffOk and category == "food" then
+			return spellName .. " (buff " .. GetBuffFoodStat(spellDB, itemID) .. ")"
+		end
+	end
+	return spellName
 end
 
 local function IsBetterConsumable(candidate, current)
@@ -1008,7 +1041,7 @@ local function BuildBestConsumables()
 	local playerLevel = UnitLevel("player") or 0
 	local types = {}
 	for _, entry in pairs(owned) do
-		local name = GetConsumableType(entry.link)
+		local name = GetConsumableType(entry.link, entry.itemID)
 		if name then
 			local best = types[name] or {}
 			types[name] = best
@@ -1027,7 +1060,7 @@ local function GetBestOfType(itemData)
 		if not ok then JustJunk.Utils.Debug("Item", "Consumable scan failed: " .. tostring(types)) end
 		bestConsumables, bestConsumablesAt = ok and types or {}, now
 	end
-	local name = GetConsumableType(itemData.itemLink)
+	local name = GetConsumableType(itemData.itemLink, itemData.itemID)
 	return name and bestConsumables[name] or nil
 end
 
