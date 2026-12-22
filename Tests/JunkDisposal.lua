@@ -239,7 +239,7 @@ local tests = {}
 tests["Auctionator values whole stacks and uses one consistent value scale"] = function()
 	local e = NewEnvironment()
 	-- Both stacks must be junk on either client; this test is about value scale.
-	e.settings.consumableKeepAbove = 200000
+	e.settings.consumableItemKeepAbove = 200000
 	local _, first = e.Put(0, 1, 1, 10, 10, 1, 20, 100)
 	local _, second = e.Put(0, 2, 2, 50, 1, 1, 1, 200)
 	first.classID, second.classID = 0, 0
@@ -1521,30 +1521,132 @@ local function TradeGoodDecision(forever, unitPrice, unitVendor, logistics)
 end
 
 tests["retail keep-above is judged on AH profit after trip and posting time"] = function()
-	-- 20 x 10g = 200g against a 50g keep-above: the old value check kept it.
-	local sell, reason = TradeGoodDecision(false, 100000, 10)
+	-- 20 x 8g: 7g 60s each after the cut, less a share of about 156g of trip and
+	-- posting time, which leaves nothing over the 25s-per-item keep-above.
+	local sell, reason = TradeGoodDecision(false, 80000, 10)
 	assert(sell, reason)
-	sell, reason = TradeGoodDecision(false, 100000, 10, { ahLogistics = "atAH" })
-	assert(not sell and reason:find("worth more on AH (auctionator: 200g", 1, true), reason)
-	sell = TradeGoodDecision(false, 100000, 10, { goldPerHour = 0 })
+	sell, reason = TradeGoodDecision(false, 80000, 10, { ahLogistics = "atAH" })
+	assert(not sell and reason:find("worth more on AH (auctionator: 8g 0s 0c each", 1, true), reason)
+	sell = TradeGoodDecision(false, 80000, 10, { goldPerHour = 0 })
 	assert(not sell, "free time leaves only the AH cut and vendor price")
-	sell = TradeGoodDecision(false, 100000, 96000, { goldPerHour = 0 })
+	sell = TradeGoodDecision(false, 80000, 96000, { goldPerHour = 0 })
 	assert(sell, "a vendor price above the AH proceeds sells")
 end
 
-tests["forever keeps what a leveling character would post"] = function()
-	-- 25c keep-above; 20 units, 5c vendor each, about 39c of sale cost.
-	local sell, reason = TradeGoodDecision(true, 10, 5)
-	assert(not sell, "51c of profit after costs is kept: " .. tostring(reason))
-	sell = TradeGoodDecision(true, 8, 5)
-	assert(sell, "13c after costs is sold")
+tests["stackable goods are kept on their auction profit per item"] = function()
+	-- 50c per item by default. 20 Copper Ore at 1s (5c vendor): 19s after the cut, 1s
+	-- vendor and about 39c of sale cost share out to 88c each.
+	local sell, reason = TradeGoodDecision(true, 100, 5)
+	assert(not sell and reason:find("88c profit each", 1, true), tostring(reason))
+	-- 40c each clears only 31c each.
+	sell, reason = TradeGoodDecision(true, 40, 5)
+	assert(sell and reason == "not worth the AH trip", tostring(reason))
+	-- The threshold is per item, so it does not grow with the stack.
+	sell = TradeGoodDecision(true, 100, 5, { tradeGoodItemKeepAbove = 90 })
+	assert(sell, "88c each is below a 90c keep-above")
 	local e = NewEnvironment(true)
 	LoadRealConfig(e)
-	local slider = e.jj.ConfigUI.CreateSellingOptions().args.tradegoods.args.tradeGoodKeepAbove
-	assert(slider.name == "Keep if Stack AH Profit Above (Silver)" or slider.name == "Keep if AH Profit Above (Silver)", slider.name)
-	assert(slider.step == 0.05 and slider.get() == 0.25, "Forever sliders show silver in 5c steps")
+	local slider = e.jj.ConfigUI.CreateSellingOptions().args.tradegoods.args.tradeGoodItemKeepAbove
+	assert(slider.name == "Keep if AH Profit per Item Above (Silver)", slider.name)
+	assert(slider.step == 0.05 and slider.get() == 0.5, "50c, shown in silver")
 	slider.set({}, 1.2)
-	assert(e.settings.tradeGoodKeepAbove == 120 and slider.get() == 1.2)
+	assert(e.settings.tradeGoodItemKeepAbove == 120 and slider.get() == 1.2)
+	e = NewEnvironment(false)
+	LoadRealConfig(e)
+	slider = e.jj.ConfigUI.CreateSellingOptions().args.consumables.args.consumableItemKeepAbove
+	assert(slider.name == "Keep if AH Profit per Item Above (Gold)", slider.name)
+	assert(slider.get() == 0.1, "Retail consumables: 10s per item")
+	slider.set({}, 0.37)
+	assert(e.settings.consumableItemKeepAbove == 3700, "Retail per-item sliders step in silver")
+end
+
+tests["a few items must still be worth a bag slot"] = function()
+	-- WoW Forever, 50c per item: a slot must clear what a full stack, up to 20, would
+	-- (10s for 20), and an item that does not stack what 20 would.
+	local function Decide(count, maxStack, price, setup)
+		local e = NewEnvironment(true)
+		local _, item = e.Put(0, 1, 1, 1, count, 1, maxStack, price)
+		item.classID = e.jj.ITEM_CLASS.TRADEGOOD
+		if setup then setup(e, item) end
+		e.jj.ItemEngine.RefreshSessionSettings()
+		return e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+	end
+	-- One item that does not stack: 3s clears 50c, not 10s.
+	local sell, reason = Decide(1, 1, 300)
+	assert(sell and reason == "too few to be worth a bag slot", tostring(reason))
+	-- 12s does.
+	sell, reason = Decide(1, 1, 1200)
+	assert(not sell, tostring(reason))
+	-- One of a stackable item held alone is judged the same way.
+	sell = Decide(1, 20, 300)
+	assert(sell, "a lone stackable item wastes its slot too")
+	-- A full stack of 20 at 1s each clears it.
+	sell = Decide(20, 20, 100)
+	assert(not sell, "a full stack")
+	-- Forever's ore, leather and meat stack to 10: a full stack is all a slot can hold,
+	-- so 10 Copper Ore at 1s (86c each) is kept; 3 of them are not.
+	sell, reason = Decide(10, 10, 100)
+	assert(not sell, "a full stack of 10: " .. tostring(reason))
+	sell, reason = Decide(3, 10, 100)
+	assert(sell and reason == "too few to be worth a bag slot", tostring(reason))
+	-- A big stack is held to 20 items, not to its full size: 20 at 92c each is kept,
+	-- 11 (9s 95c) are not.
+	sell, reason = Decide(20, 200, 100)
+	assert(not sell, "20 of a 200 stack: " .. tostring(reason))
+	sell, reason = Decide(11, 200, 100)
+	assert(sell and reason == "too few to be worth a bag slot", tostring(reason))
+	-- A material your profession gathers counts as a full stack: it refills.
+	sell, reason = Decide(1, 20, 100, function(e, item)
+		item.subClass = 7
+		local getInfo = e.C_Item.GetItemInfo
+		e.C_Item.GetItemInfo = function(link)
+			local results = { getInfo(link) }
+			if results[1] then results[13] = 7 end
+			return unpack(results, 1, 14)
+		end
+		e.GetProfessions = function() return 1 end
+		e.GetProfessionInfo = function() return "Mining", 0, 30, 75, 0, 0, 186 end
+		e.settings.keepCraftingMaterials = false
+	end)
+	assert(not sell, "one ore for a miner: " .. tostring(reason))
+end
+
+tests["per-stack keep-above values saved before are dropped, not read per item"] = function()
+	for _, shape in ipairs({ "flat", "profiles" }) do
+		local e = NewEnvironment(true)
+		local merchant = { tradeGoodKeepAbove = 10000, consumableKeepAbove = 10000, recipeKeepAbove = 10000 }
+		if shape == "flat" then
+			e.JustJunkDB = { merchant = merchant }
+		else
+			e.JustJunkDB = { profiles = { Default = { merchant = merchant } } }
+			e.LibStub = function(name)
+				if name ~= "AceDB-3.0" then return nil end
+				return { New = function(_, svName, defaults)
+					local db = { profile = e[svName].profiles.Default, global = {} }
+					e.jj.Utils.TableMerge(db.profile, defaults.profile)
+					return db
+				end }
+			end
+		end
+		LoadRealConfig(e)
+		assert(merchant.tradeGoodKeepAbove == nil and merchant.consumableKeepAbove == nil, shape)
+		assert(e.jj.ConfigModule.Get("merchant", "tradeGoodItemKeepAbove") == 50, shape)
+		assert(e.jj.ConfigModule.Get("merchant", "consumableItemKeepAbove") == 50, shape)
+		assert(merchant.recipeKeepAbove == 10000, shape .. ": recipes are single items, kept as set")
+	end
+end
+
+tests["forever keeps what a leveling character would post"] = function()
+	-- 50c per item; 20 units, 5c vendor each, about 39c of sale cost shared out.
+	local sell, reason = TradeGoodDecision(true, 70, 5)
+	assert(not sell, "59c each after costs is kept: " .. tostring(reason))
+	sell = TradeGoodDecision(true, 55, 5)
+	assert(sell, "45c each after costs is sold")
+	local e = NewEnvironment(true)
+	LoadRealConfig(e)
+	local slider = e.jj.ConfigUI.CreateSellingOptions().args.gear.args.gearKeepAbove
+	assert(slider.name == "Keep if AH Profit Above (Silver)", slider.name)
+	assert(slider.step == 0.05 and slider.get() == 0.2, "Forever sliders show silver in 5c steps")
 	local time = e.jj.ConfigUI.CreateSellingOptions().args.logistics.args.goldPerHour
 	assert(time.name == "Your Time (Silver per Hour)" and time.get() == 25)
 end
@@ -2254,7 +2356,7 @@ tests["outgrown consumables lose their automatic keeps once something better is 
 end
 
 tests["outgrown consumables need four times the auction profit, crafting materials do not"] = function()
-	-- WoW Forever: 25c keep-above, about 39c of sale cost. 20 units, 1c vendor each.
+	-- WoW Forever: 50c per item, about 39c of sale cost over 20 units, 1c vendor each.
 	local better = { 15, "Food", { subClass = 5 } }
 	local function Keeps(entry, setup)
 		local e = Consumables(true, { entry, better })
@@ -2262,16 +2364,16 @@ tests["outgrown consumables need four times the auction profit, crafting materia
 		e.jj.ItemEngine.RefreshSessionSettings()
 		return not e.jj.ItemEngine.GetBagSlotDecision(0, 1)
 	end
-	assert(Keeps({ 7, "Food", { price = 8, count = 20 } }), "near your level: 93c is over 25c")
-	assert(not Keeps({ 6, "Food", { price = 8, count = 20 } }), "outgrown: 93c is under 1s")
-	assert(Keeps({ 6, "Food", { price = 9, count = 20 } }), "outgrown: 1s 12c is over 1s")
-	assert(Keeps({ 6, "Food", { price = 8, count = 20 } }, function(e)
-		e.settings.consumableKeepAbove = 20
+	assert(Keeps({ 7, "Food", { price = 60, count = 20 } }), "near your level: 54c each is over 50c")
+	assert(not Keeps({ 6, "Food", { price = 60, count = 20 } }), "outgrown: 54c each is under 2s")
+	assert(Keeps({ 6, "Food", { price = 220, count = 20 } }), "outgrown: 2s 6c each is over 2s")
+	assert(Keeps({ 6, "Food", { price = 60, count = 20 } }, function(e)
+		e.settings.consumableItemKeepAbove = 10
 	end), "the bar follows the player's own threshold")
-	assert(Keeps({ 6, "Food", { price = 8, count = 20 } }, function(e)
+	assert(Keeps({ 6, "Food", { price = 60, count = 20 } }, function(e)
 		e.settings.craftReagents = { ["Player-alt"] = { [171] = { [101] = 0 } } }
 	end), "a reagent for any of your characters is never outgrown")
-	assert(Keeps({ 6, "Food", { class = 7, subClass = 9, price = 8, count = 20 } }), "trade goods have no level rule")
+	assert(Keeps({ 6, "Food", { class = 7, subClass = 9, price = 60, count = 20 } }), "trade goods have no level rule")
 end
 
 tests["only the largest stack of your best consumable is kept"] = function()
@@ -2291,13 +2393,13 @@ tests["only the largest stack of your best consumable is kept"] = function()
 		food(20, { wellFed = true, bound = true }), food(7, { sameAs = 1, wellFed = true, bound = true }),
 	}, { GetBestRecoveryItem = function(kind) return kind == "food" and 101 or nil end }),
 		{ "pre-pull buff food", "extra stack" })
-	-- An extra stack worth clearly more on the auction house is kept: 1s 12c over the 1s bar.
-	local e = Consumables(true, { food(20), food(20, { sameAs = 1, price = 9 }) })
+	-- An extra stack worth clearly more on the auction house is kept: 2s 6c each over the 2s bar.
+	local e = Consumables(true, { food(20), food(20, { sameAs = 1, price = 220 }) })
 	local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 2)
 	assert(not sell, "valuable extra stack: " .. tostring(reason))
-	-- Only the best: two stacks of a lesser food are judged as before (93c is over 25c).
-	e = Consumables(true, { food(20), { 7, "Food", { subClass = 5, count = 20, price = 8 } },
-		{ 7, "Food", { subClass = 5, count = 20, price = 8, sameAs = 2 } } })
+	-- Only the best: two stacks of a lesser food are judged as before (54c each is over 50c).
+	e = Consumables(true, { food(20), { 7, "Food", { subClass = 5, count = 20, price = 60 } },
+		{ 7, "Food", { subClass = 5, count = 20, price = 60, sameAs = 2 } } })
 	AssertDecisions("lesser food", e, { "best of its type" })
 	sell = e.jj.ItemEngine.GetBagSlotDecision(0, 3)
 	assert(not sell, "a lesser food's second stack keeps its usual rules")
@@ -2349,8 +2451,8 @@ end
 
 tests["only types whose best is protected can be outgrown"] = function()
 	-- Scrolls have no best-of-type keep, so a better scroll can still sell: the lower
-	-- one keeps its usual rules (93c of profit is over 25c) rather than going too.
-	local scroll = { subClass = 4, price = 8, count = 20 }
+	-- one keeps its usual rules (54c each is over 50c) rather than going too.
+	local scroll = { subClass = 4, price = 60, count = 20 }
 	local e = Consumables(true, { { 6, "Stamina", scroll }, { 15, "Stamina", { subClass = 4, count = 20 } } })
 	local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
 	assert(not sell, "lower scroll: " .. tostring(reason))
@@ -3061,9 +3163,9 @@ tests["decision tooltips say update AH values when the value behind the verdict 
 		PutPriced(e, 1, 601)
 		PutPriced(e, 2, 602, 1)
 		PutPriced(e, 3, 603, 1)
-		PutPriced(e, 4, 604, 1000000)
+		PutPriced(e, 4, 604, 3000000)
 		PutPriced(e, 5, 605).bound = true
-		PutPriced(e, 6, 606, 1000000)
+		PutPriced(e, 6, 606, 3000000)
 		e.ages["item:602"], e.ages["item:604"] = 30, 30
 		e.jj.ItemEngine.RefreshSessionSettings()
 		local function Line(slot)
@@ -3079,9 +3181,9 @@ tests["decision tooltips say update AH values when the value behind the verdict 
 		assert(Line(2) == SellLine("sell (low AH value, update AH values)"), Line(2))
 		assert(Line(3) == SellLine("sell (low AH value)"), Line(3))
 		-- The gain and the note fit together.
-		assert(Line(4) == KeepLine("keep (AH +1899|A:coin-gold:0:0:2:0|a, update AH values)"), Line(4))
+		assert(Line(4) == KeepLine("keep (AH +284|A:coin-gold:0:0:2:0|a each, update AH values)"), Line(4))
 		assert(Line(5) == SellLine("sell"), Line(5))
-		assert(Line(6) == KeepLine("keep (AH +1899|A:coin-gold:0:0:2:0|a)"), Line(6))
+		assert(Line(6) == KeepLine("keep (AH +284|A:coin-gold:0:0:2:0|a each)"), Line(6))
 		-- Unpriced gear kept for want of a price.
 		e.jj.ItemEngine.GetBagSlotDecision = function()
 			return false, "non-grey item, unknown market value", "no_data",
@@ -3139,6 +3241,20 @@ tests["a merchant visit prints one line counting sales made on missing or old AH
 		assert(#notes == 1, #notes .. " notes")
 		assert(notes[1] == "|cff00ccffJustJunk:|r 40 item(s) had missing or old AH values."
 			.. " Update AH values for better decisions.", notes[1])
+		-- With JustFix's shared scan on, the note says how.
+		local withScan = NewEnvironment(forever)
+		AddPriceAges(withScan)
+		StockForMerchant(withScan)
+		withScan.ages["item:602"], withScan.ages["item:604"] = 30, 30
+		withScan.SlashCmdList = withScan.SlashCmdList or {}
+		withScan.SlashCmdList.JUSTFIX = function() end
+		withScan.JustFixDB = { fixes = {} }
+		VisitMerchant(withScan)
+		local scanNote = ValueNotes(withScan)[1]
+		-- JustFix's scan runs on WoW Forever only.
+		local advice = forever and " Update them with Scan for all at the auction house (/justfix scan)."
+			or " Update AH values for better decisions."
+		assert(scanNote == "|cff00ccffJustJunk:|r 40 item(s) had missing or old AH values." .. advice, tostring(scanNote))
 		-- The next visit sells nothing new and says nothing more.
 		assert(VisitMerchant(e) == "" and #ValueNotes(e) == 1)
 
@@ -4251,6 +4367,25 @@ tests["nothing sells for want of an AH value while a price source is still loadi
 		local notes = ValueNotes(e)
 		assert(#notes == 1 and notes[1]:find(" 21 item(s) had ", 1, true), tostring(notes[1]))
 	end
+end
+
+tests["closing the auction house rereads prices and repaints the bags"] = function()
+	-- A scan there (one addon's, or JustFix's Scan for all) may have changed saved
+	-- prices that no addon announces.
+	local e = NewEnvironment(true)
+	local market = e.jj.MarketEngine
+	local repaints = 0
+	e.jj.BagMarkers = { UpdateAll = function() repaints = repaints + 1 end }
+	market.Initialize()
+	e.prices["item:1"] = 500
+	assert(market.GetPrice("item:1") == 500)
+	e.prices["item:1"] = 900
+	assert(market.GetPrice("item:1") == 500, "cached")
+	e.Fire("AUCTION_HOUSE_SHOW")
+	e.Fire("AUCTION_HOUSE_CLOSED")
+	assert(market.GetPrice("item:1") == 900 and repaints == 1, "reread after closing")
+	e.Fire("AUCTION_HOUSE_CLOSED")
+	assert(repaints == 1, "only a close that follows an opening")
 end
 
 tests["BootyBayBroker's word that its prices changed clears the price cache and repaints the bags"] = function()

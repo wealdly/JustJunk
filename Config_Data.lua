@@ -35,20 +35,20 @@ JustJunk.ConfigData.CATEGORY_CONFIGS = {
 			name = "Consumables",
 			enableKey = "enableConsumables",
 			qualityKey = "maxConsumableQuality",
-			thresholdKey = "consumableKeepAbove",
-			perStack = true,
+			thresholdKey = "consumableItemKeepAbove",
+			perItem = true,
 			desc = "Sell low-value consumables and related items.",
-			thresholdDesc = "Keep consumables whose stack AH profit, after the AH cut, vendor price and Auction Logistics costs, is above this. Ones you have outgrown (required level 10 or more below yours, with a better one of the same type in your bags) need four times as much. Your best food, drink, bandage and potion of each type is always kept, one stack of it; extra stacks need four times as much too. Consumables your price addon has no price for are sold; with no price addon for them, they are kept.",
+			thresholdDesc = "Keep consumables whose AH profit per item, after the AH cut, vendor price and Auction Logistics costs (shared over the stack), is above this, and whose slot makes what a full stack (up to 20) would. Ones you have outgrown (required level 10 or more below yours, with a better one of the same type in your bags) need four times as much. Your best food, drink, bandage and potion of each type is always kept, one stack of it; extra stacks need four times as much too. Consumables your price addon has no price for are sold; with no price addon for them, they are kept.",
 		},
 		{
 			key = "TradeGoods",
 			name = "Trade Goods",
 			enableKey = "enableTradeGoods",
 			qualityKey = "maxTradeGoodQuality",
-			thresholdKey = "tradeGoodKeepAbove",
-			perStack = true,
+			thresholdKey = "tradeGoodItemKeepAbove",
+			perItem = true,
 			desc = "Sell low-value trade goods and reagents.",
-			thresholdDesc = "Keep trade goods whose AH profit, after the AH cut, vendor price and Auction Logistics costs, is above this. Materials you can gather or craft count as a full stack (they build back up); others count only the units you carry. Trade goods your price addon has no price for are sold; with no price addon for them, they are kept.",
+			thresholdDesc = "Keep trade goods whose AH profit per item, after the AH cut, vendor price and Auction Logistics costs, is above this, and whose slot makes what a full stack (up to 20) would. The costs of a listing, and the slot's worth, are shared over a full stack for materials you can gather or craft (they build back up), and over only the units you carry for others. Trade goods your price addon has no price for are sold; with no price addon for them, they are kept.",
 		},
 		{
 			key = "Recipes",
@@ -112,23 +112,30 @@ JustJunk.ConfigData.defaults = {
 
 			-- Per category: enable, highest quality eligible to sell, and the
 			-- AH profit above which the item is kept (in copper; see Auction
-			-- logistics below). Forever values are tuned to what a leveling
-			-- character actually posts (Nov 2026 posting history): belts, shirts
-			-- and bracers clearing 25-75c after the AH cut and vendor price, fish,
-			-- meat and cloth stacks clearing 75c-1s. With a listing costing about
-			-- 39c of time (25s/hour below), these keep those and vendor the pieces
-			-- that clear only a few copper.
+			-- logistics below). Gear and recipes are judged per sale. Forever values
+			-- are tuned to what a leveling character actually posts (Nov 2026 posting
+			-- history): belts, shirts and bracers clearing 25-75c after the AH cut and
+			-- vendor price. With a listing costing about 39c of time (25s/hour below),
+			-- these keep those and vendor the pieces that clear only a few copper.
+			-- Consumables and trade goods are judged per item, the listing's costs
+			-- shared over the stack, so one value suits any stack size: a stack is
+			-- kept when each item clears 50c on Forever (Copper Ore at 1s does), and
+			-- the slot clears what a full stack of up to 20 would (SLOT_WORTH_UNITS),
+			-- so a lone item or a few do not hold a slot. The Retail values are the
+			-- old per-stack ones (20g, 50g) divided by 200; they match the old rule
+			-- for 200 held, are stricter for more (trade goods stack to 1000 there)
+			-- and looser for fewer.
 			enableGear = true,
 			maxGearQuality = 4,
 			gearKeepAbove = IS_FOREVER and 20 or 7500000, -- 20c / 750g
 
 			enableConsumables = true,
 			maxConsumableQuality = 1,
-			consumableKeepAbove = IS_FOREVER and 25 or 200000, -- 25c / 20g
+			consumableItemKeepAbove = IS_FOREVER and 50 or 1000, -- 50c / 10s per item
 
 			enableTradeGoods = true,
 			maxTradeGoodQuality = 2,
-			tradeGoodKeepAbove = IS_FOREVER and 25 or 500000, -- 25c / 50g
+			tradeGoodItemKeepAbove = IS_FOREVER and 50 or 2500, -- 50c / 25s per item
 
 			enableRecipes = true,
 			maxRecipeQuality = 2,

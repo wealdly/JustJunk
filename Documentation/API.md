@@ -237,6 +237,18 @@ tooltip note ([TOOLTIP_STYLE.md](TOOLTIP_STYLE.md#words)) and the merchant chat 
 sale summary in [Core.lua](../Core.lua)) read it. Neither changes a decision. `/jj inspect pricing
 <item>` prints the state as `AH value:`. Not checked in game.
 
+### JustFix's Scan for all (WoW Forever)
+
+JustFix's `sharedScan` fix runs the scans of Auctionator, Mastercraft and OneForAll in turn at the
+auction house (its "Scan for all" button, `/justfix scan`). JustJunk starts nothing there and reads
+only two things, in [Core.lua](../Core.lua): `SlashCmdList.JUSTFIX` is a function, and
+`JustFixDB.fixes.sharedScan` is not `false` (JustFix's documented switch table; unset means on).
+Then the merchant chat line about missing or old AH values says to update them with Scan for all
+instead of the generic advice. The new prices themselves arrive the usual way: Auctionator's
+`RegisterForDBUpdate` callback, and for the saved scans of Mastercraft and OneForAll, which announce
+nothing, `AUCTION_HOUSE_CLOSED` (after an `AUCTION_HOUSE_SHOW`) clears the price caches and repaints
+the bag markers ([MarketEngine.lua](../MarketEngine.lua)). Not checked in game.
+
 ## Consumed: scoring-change events
 
 `ItemEngine` registers these through `EventRegistry:RegisterCallback` and repaints bag markers

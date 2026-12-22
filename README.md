@@ -7,7 +7,7 @@ A World of Warcraft addon that automatically sells everything in your bags that 
 JustJunk sells an item only when it can confidently classify it as not worth keeping. It **keeps** anything that is:
 
 - a potential gear **upgrade** - within your gear safety margin of what you have equipped in that slot
-- **worth your time to auction** - its AH profit clears the per-category keep-above threshold, after the AH cut, the vendor price you give up, and the time it takes to get it sold
+- **worth your time to auction** - its AH profit clears the per-category keep-above threshold, after the AH cut, the vendor price you give up, and the time it takes to get it sold. Consumables and trade goods are judged per item, and a slot of them must also be worth what a full stack (up to 20) would be, so one or a few lone items don't hold a bag slot
 - worth **saving for an alt** - account-bound (BoA / BoW) items
 - **essential** - Hearthstone, Soul Shards, profession tools, fishing poles, class reagents, keys, bags, items that start a quest, and non-grey items a vendor won't buy. These are never sold or destroyed by any feature, including Make Room and cleanup
 - a collectible or special item - toys, mounts, pets, currency, housing decor, quest items, items an active quest asks you to collect, unknown recipes, equipment-set pieces, manual keeps, soulbound crafting materials, materials your own professions craft with, and (for enchanters still leveling) greens to disenchant

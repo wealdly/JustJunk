@@ -1,6 +1,9 @@
 ## [Unreleased]
 
 ### Selling
+- Closing the auction house rereads auction values, so bag coins and tooltips show what a scan there just found. On WoW Forever, when JustFix's "Scan for all" is on, the after-sale note about missing or old auction values tells you to use it (`/justfix scan`).
+- Consumables and trade goods are now kept on their auction profit per item, after the auction house cut, the vendor price and your time, so one setting suits any stack size. The default on WoW Forever is 50c per item: a stack of Copper Ore at 1s each is kept, cheap cloth is sold. A slot must also be worth what a full stack of up to 20 would be (10s by default, 5s for ore that stacks to 10), and an item that does not stack is held to 10s, so a single item, or a few, no longer hold a bag slot unless they are valuable; the tooltip shows `sell (too few for a slot)`. Materials your own professions gather count as a full stack, since they build back up. On Retail the defaults are 10s per consumable and 25s per trade good.
+- Your saved Consumables and Trade Goods keep-above values were per stack and can't carry over, so both start again from the new defaults. Gear and Recipes keep yours.
 - Miners keep ore and bars for smelting before they open the Smelting window, and on Retail jewelcrafters keep gems and ore, and scribes keep pigments, inks and herbs, before they open their profession window. Before, only the Smelting window scan kept a miner's copper.
 
 - Low-level consumables no longer pile up. Once you carry a better food, drink, potion or bandage of the same type, one that needs a level 10 or more below yours is sold unless it makes four times your Consumables auction threshold. The item tooltip shows `sell (outgrown)`.

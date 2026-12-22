@@ -26,6 +26,7 @@ local REASON_TEXT = {
 	-- sell
 	["no AH value, safe to sell"] = "no AH value",
 	["not worth the AH trip"] = "low AH value",
+	["too few to be worth a bag slot"] = "too few for a slot",
 	["recipe already known"] = "already known",
 	["manual sell override"] = "marked to sell",
 	["outgrown consumable"] = "outgrown",
@@ -173,11 +174,11 @@ end
 
 -- The short reason (or false for none) and whether it comes from the gear rules.
 -- What auctioning gains over vendoring, after costs: "AH +12 40" with the game's
--- coin icons. Copper is dropped once there is silver, and silver from 100g up, to
--- keep the line short.
+-- coin icons, "each" for a stack judged per item. Copper is dropped once there is
+-- silver, and silver from 100g up, to keep the line short.
 local function AuctionGain(reason)
 	if not reason:find("^worth more on AH") then return nil end
-	local profit = reason:match(", ([^,]-) profit after costs%)$")
+	local profit, each = reason:match(", ([^,]-) profit( ?e?a?c?h?) after costs%)$")
 	local gold = profit and tonumber(profit:match("(%d+)g"))
 	local silver = profit and tonumber(profit:match("(%d+)s"))
 	local copper = profit and tonumber(profit:match("(%d+)c"))
@@ -193,7 +194,8 @@ local function AuctionGain(reason)
 	elseif copper and copper > 0 then
 		amount = copper .. coin.c
 	end
-	return amount and ("AH +" .. amount) or "worth auctioning"
+	if not amount then return "worth auctioning" end
+	return "AH +" .. amount .. (each == " each" and " each" or "")
 end
 
 local function Classify(reason)

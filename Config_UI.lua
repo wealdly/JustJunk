@@ -44,13 +44,14 @@ local MONEY_STEP = JustJunk.IS_FOREVER and 0.05 or 1
 
 -- A money slider over a merchant setting stored in copper. max and softMax are
 -- given in gold; "Gold" in the name becomes the unit shown.
-local function GoldRange(key, name, desc, order, max, softMax)
+local function GoldRange(key, name, desc, order, max, softMax, step)
 	local scale = 10000 / MONEY_UNIT
+	step = step or MONEY_STEP
 	return {
 		type = "range", name = (name:gsub("Gold", MONEY_UNIT_NAME)), desc = desc, order = order,
-		min = 0, max = max * scale, softMax = softMax and softMax * scale, step = MONEY_STEP,
+		min = 0, max = max * scale, softMax = softMax and softMax * scale, step = step,
 		get = function()
-			local stepCopper = MONEY_UNIT * MONEY_STEP
+			local stepCopper = MONEY_UNIT * step
 			return math.floor((Get("merchant", key) or 0) / stepCopper + 0.5) * stepCopper / MONEY_UNIT
 		end,
 		set = function(info, value)
@@ -80,9 +81,12 @@ local function CategoryArgs(config)
 			get = function() return Get("merchant", config.qualityKey) end,
 			set = Set("merchant", config.qualityKey),
 		},
-		[config.thresholdKey] = GoldRange(config.thresholdKey,
-			config.perStack and "Keep if Stack AH Profit Above (Gold)" or "Keep if AH Profit Above (Gold)",
-			config.thresholdDesc, 3, 10000, JustJunk.IS_FOREVER and 0.5 or nil),
+		[config.thresholdKey] = config.perItem
+			-- A price per item is a small sum: Forever up to 5s by default, Retail in silver steps.
+			and GoldRange(config.thresholdKey, "Keep if AH Profit per Item Above (Gold)", config.thresholdDesc,
+				3, 1000, JustJunk.IS_FOREVER and 0.05 or 10, (not JustJunk.IS_FOREVER) and 0.01 or nil)
+			or GoldRange(config.thresholdKey, "Keep if AH Profit Above (Gold)",
+				config.thresholdDesc, 3, 10000, JustJunk.IS_FOREVER and 0.5 or nil),
 	}
 end
 

@@ -1528,6 +1528,20 @@ local function CheckItemLevel(itemData)
 	return false, reason
 end
 
+-- A slot of consumables or trade goods must be worth what a full stack at the
+-- per-item keep-above would be, counted up to this many items (Forever's ore and
+-- leather stack to 10, so their full stack is enough): a lone item, or a few, waste
+-- the slot however high their stack size. An item that does not stack holds a whole
+-- slot alone, so it must be worth this many. Materials that refill count as a full
+-- stack (GetValuationStackCount).
+local SLOT_WORTH_UNITS = 20
+
+local function SlotWorthUnits(itemData)
+	local maxStack = itemData.maxStackSize or 1
+	if maxStack <= 1 then return SLOT_WORTH_UNITS end
+	return math.min(SLOT_WORTH_UNITS, maxStack)
+end
+
 local function CheckAuctionValue(itemData, keepAbove, valuePerSlot)
 	-- BoP, BoA, BoW items, and soulbound items can't be sold on AH
 	if itemData.bindType == JustJunk.BIND_TYPE.PICKUP or
@@ -1580,20 +1594,29 @@ local function CheckAuctionValue(itemData, keepAbove, valuePerSlot)
 		return true, unpricedSale, source or "no_data"
 	end
 
-	-- Stackable commodities are judged by the value of the slot they occupy (see
-	-- GetValuationStackCount); gear (stack of 1) is unaffected.
+	-- Stackable commodities are judged per item, one listing's costs shared over
+	-- the units it would carry (see GetValuationStackCount), so one keep-above
+	-- value suits any stack size; gear (stack of 1) is unaffected.
 	local count = valuePerSlot and GetValuationStackCount(itemData) or 1
-	local slotValue = auctionPrice * count
 
-	-- The keep-above value is compared with the profit per sale over vendoring
-	-- once the AH cut, the vendor price given up, and the play time (and postage)
-	-- to get the item sold are paid. See MarketEngine.GetSaleCost.
+	-- The keep-above value is compared with the profit over vendoring once the AH
+	-- cut, the vendor price given up, and the play time (and postage) to get the
+	-- listing sold are paid. See MarketEngine.GetSaleCost.
 	local saleCost = sessionSettings and sessionSettings.saleCost or JustJunk.MarketEngine.GetSaleCost()
-	local profit = JustJunk.MarketEngine.GetAuctionProfit(slotValue, (itemData.vendorPrice or 0) * count, saleCost)
+	local profit = JustJunk.MarketEngine.GetAuctionProfit(auctionPrice * count,
+		(itemData.vendorPrice or 0) * count, saleCost) / count
 
+	if valuePerSlot and profit > (keepAbove or 0) and profit * count <= (keepAbove or 0) * SlotWorthUnits(itemData) then
+		return true, "too few to be worth a bag slot", source
+	end
 	if profit > (keepAbove or 0) then
-		return false, string.format("worth more on AH (%s: %s%s, %s profit after costs)",
-			source, JustJunk.Utils.FormatMoney(slotValue), valuePerSlot and "/stack" or "",
+		if valuePerSlot then
+			return false, string.format("worth more on AH (%s: %s each, %s profit each after costs)",
+				source, JustJunk.Utils.FormatMoney(auctionPrice),
+				JustJunk.Utils.FormatMoney(math.floor(profit))), source
+		end
+		return false, string.format("worth more on AH (%s: %s, %s profit after costs)",
+			source, JustJunk.Utils.FormatMoney(auctionPrice),
 			JustJunk.Utils.FormatMoney(math.floor(profit))), source
 	end
 
@@ -1674,7 +1697,7 @@ CATEGORY_RULES = {
 		enableKey = "enableConsumables",
 		disabledReason = "consumable selling disabled",
 		qualityKey = "maxConsumableQuality",
-		thresholdKey = "consumableKeepAbove",
+		thresholdKey = "consumableItemKeepAbove",
 		valuePerSlot = true,
 		passReason = "passed all consumable checks",
 	},
@@ -1683,7 +1706,7 @@ CATEGORY_RULES = {
 		enableKey = "enableTradeGoods",
 		disabledReason = "trade good selling disabled",
 		qualityKey = "maxTradeGoodQuality",
-		thresholdKey = "tradeGoodKeepAbove",
+		thresholdKey = "tradeGoodItemKeepAbove",
 		valuePerSlot = true,
 		passReason = "passed all trade good checks",
 	},

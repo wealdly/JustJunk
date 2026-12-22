@@ -636,7 +636,7 @@ end
 
 -- Called with nothing when an answer may have changed: ask again, and repaint the
 -- bags, which were last painted from the old answers (never during combat).
-local function OnBrokerUpdate()
+local function OnPricesChanged()
 	JustJunk.MarketEngine.ClearCache()
 	local markers = JustJunk.BagMarkers
 	if not markers or type(markers.UpdateAll) ~= "function" then return end
@@ -654,7 +654,7 @@ local function RegisterBrokerUpdates()
 	-- One attempt: a registration that fails would fail the same way again. Without
 	-- it the price cache still runs out by itself.
 	brokerRegistered = true
-	local ok, registered = pcall(register, BROKER_OWNER, OnBrokerUpdate)
+	local ok, registered = pcall(register, BROKER_OWNER, OnPricesChanged)
 	if not ok or registered ~= true then
 		JustJunk.Utils.Debug("Market", "Price update registration failed")
 	end
@@ -1141,6 +1141,9 @@ local function OnAuctionHouseEvent(_, event)
 		ahOpen = false
 		lastClose = GetTime()
 		CommitTrip()
+		-- A scan made there (one addon's, or JustFix's Scan for all) may have changed
+		-- saved prices that nothing announces (Mastercraft, OneForAll): read them again.
+		OnPricesChanged()
 	end
 end
 
@@ -1152,11 +1155,11 @@ end
 
 local function InstallTripTracking()
 	local auctionHouse = rawget(_G, "C_AuctionHouse")
-	if type(auctionHouse) ~= "table" or type(hooksecurefunc) ~= "function" then return end
-
-	for _, name in ipairs({"PostItem", "PostCommodity"}) do
-		if type(auctionHouse[name]) == "function" then
-			hooksecurefunc(auctionHouse, name, OnPost)
+	if type(auctionHouse) == "table" and type(hooksecurefunc) == "function" then
+		for _, name in ipairs({"PostItem", "PostCommodity"}) do
+			if type(auctionHouse[name]) == "function" then
+				hooksecurefunc(auctionHouse, name, OnPost)
+			end
 		end
 	end
 

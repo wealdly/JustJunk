@@ -270,6 +270,19 @@ end
 -- Merchant Integration
 ----------------------------------------------------------------------
 
+-- How to update auction values: JustFix's Scan for all when it is on (it runs every
+-- price addon's own scan; WoW Forever only), else no particular way.
+local function UpdateValuesAdvice()
+	if not JustJunk.IS_FOREVER then return "Update AH values for better decisions." end
+	local slash = rawget(_G, "SlashCmdList")
+	local db = rawget(_G, "JustFixDB")
+	local fixes = type(db) == "table" and type(db.fixes) == "table" and db.fixes or nil
+	if type(slash) == "table" and type(slash.JUSTFIX) == "function" and fixes and fixes.sharedScan ~= false then
+		return "Update them with Scan for all at the auction house (/justfix scan)."
+	end
+	return "Update AH values for better decisions."
+end
+
 -- Once-only sale summary, shared by the sell-loop completion and merchant close.
 local function PrintSaleSummary()
 	if saleSummaryPrinted then return end
@@ -278,7 +291,7 @@ local function PrintSaleSummary()
 	if report and report.soldCount and report.soldCount > 0 then
 		JustJunk.Utils.Print("Sold " .. report.soldCount .. " item(s) for " .. JustJunk.Utils.FormatMoney(report.totalValue or 0))
 		if (report.staleValueCount or 0) > 0 then
-			JustJunk.Utils.Print(report.staleValueCount .. " item(s) had missing or old AH values. Update AH values for better decisions.")
+			JustJunk.Utils.Print(report.staleValueCount .. " item(s) had missing or old AH values. " .. UpdateValuesAdvice())
 		end
 		saleSummaryPrinted = true
 	end

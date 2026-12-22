@@ -201,12 +201,27 @@ local function MigrateMarkerSetting(profile)
 	merchant.showSellMarkers = nil
 end
 
+-- Consumable and trade good keep-above values were profit per stack; they are now
+-- per item under new keys. A per-stack value can't be converted (stack sizes
+-- differ), so it is dropped and the per-item default applies.
+local function DropPerStackThresholds(profile)
+	local merchant = type(profile) == "table" and profile.merchant
+	if type(merchant) ~= "table" then return end
+	merchant.consumableKeepAbove = nil
+	merchant.tradeGoodKeepAbove = nil
+end
+
+local function MigrateProfile(profile)
+	MigrateMarkerSetting(profile)
+	DropPerStackThresholds(profile)
+end
+
 local function MigrateSavedVariables(saved)
 	if type(saved) ~= "table" then return end
 	if type(saved.profiles) == "table" then
-		for _, profile in pairs(saved.profiles) do MigrateMarkerSetting(profile) end
+		for _, profile in pairs(saved.profiles) do MigrateProfile(profile) end
 	else
-		MigrateMarkerSetting(saved)
+		MigrateProfile(saved)
 	end
 end
 

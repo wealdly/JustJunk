@@ -291,8 +291,8 @@ function JustJunk.BagMarkers.Initialize()
         local SKIP_MARKER_REFRESH = {
             gearSafetyPercent = true,
             gearKeepAbove = true,
-            consumableKeepAbove = true,
-            tradeGoodKeepAbove = true,
+            consumableItemKeepAbove = true,
+            tradeGoodItemKeepAbove = true,
             recipeKeepAbove = true,
             goldPerHour = true,
             ahTripMinutes = true,
