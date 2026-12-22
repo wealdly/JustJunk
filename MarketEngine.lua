@@ -75,7 +75,8 @@ local PRICING_SOURCES = {
 		name = "Oribos Exchange",
 		checkFunc = "CheckOribos",
 		priceFunc = "GetOribosPrice",
-		ageFunc = "GetOribosAge"
+		ageFunc = "GetOribosAge",
+		recentScanFunc = "IsOribosDataRecent"
 	},
 	-- The two below read another addon's saved scan (WoW Forever).
 	oneforall = {
@@ -103,16 +104,29 @@ local PRICING_SOURCES = {
 	}
 }
 
-local SORTED_SOURCE_IDS = {"tsm", "auctionator", "oribos", "oneforall", "mastercraft", "bootybaybroker"}
-local SOURCE_ORDERS = {
-	auto = SORTED_SOURCE_IDS,
-	tsm = SORTED_SOURCE_IDS,
-	auctionator = {"auctionator", "tsm", "oribos", "oneforall", "mastercraft", "bootybaybroker"},
-	oribos = {"oribos", "tsm", "auctionator", "oneforall", "mastercraft", "bootybaybroker"},
-	oneforall = {"oneforall", "tsm", "auctionator", "oribos", "mastercraft", "bootybaybroker"},
-	mastercraft = {"mastercraft", "tsm", "auctionator", "oribos", "oneforall", "bootybaybroker"},
-	bootybaybroker = {"bootybaybroker", "tsm", "auctionator", "oribos", "oneforall", "mastercraft"},
-}
+-- On WoW Forever Oribos Exchange comes last: its bundled prices (a median over days) fill
+-- in for what the player's own scans, which are of the moment, have no fresh price for.
+local SORTED_SOURCE_IDS = JustJunk.IS_FOREVER
+	and {"tsm", "auctionator", "oneforall", "mastercraft", "bootybaybroker", "oribos"}
+	or {"tsm", "auctionator", "oribos", "oneforall", "mastercraft", "bootybaybroker"}
+-- For a random-bonus version of gear it keeps its place on both clients: it prices each
+-- version, where the sources after it can fall back on one price for all versions.
+local VARIANT_SOURCE_IDS = {"tsm", "auctionator", "oribos", "oneforall", "mastercraft", "bootybaybroker"}
+
+-- Per preferred source: that one first, the others in the usual order.
+local function BuildSourceOrders(sourceIDs)
+	local orders = { auto = sourceIDs }
+	for _, preferred in ipairs(sourceIDs) do
+		local order = { preferred }
+		for _, sourceID in ipairs(sourceIDs) do
+			if sourceID ~= preferred then table.insert(order, sourceID) end
+		end
+		orders[preferred] = order
+	end
+	return orders
+end
+local SOURCE_ORDERS = BuildSourceOrders(SORTED_SOURCE_IDS)
+local VARIANT_SOURCE_ORDERS = BuildSourceOrders(VARIANT_SOURCE_IDS)
 
 local function ResolveTSMApi()
 	local tsmApiGlobal = rawget(_G, "TSM_API")
@@ -179,8 +193,9 @@ local function GetTSMSources(tsmAPI)
 	return orderedSources
 end
 
-local function GetOrderedSourceIDs(preferred)
-	return SOURCE_ORDERS[preferred or "auto"] or SORTED_SOURCE_IDS
+local function GetOrderedSourceIDs(preferred, isVariant)
+	local orders = isVariant and VARIANT_SOURCE_ORDERS or SOURCE_ORDERS
+	return orders[preferred or "auto"] or orders.auto
 end
 
 ----------------------------------------------------------------------
@@ -318,16 +333,37 @@ local function GetAuctionatorAge(itemLink)
 	return AuctionatorNumber(api.GetAuctionAgeByItemID, itemID)
 end
 
--- Days since the Oribos Exchange data set was compiled (its "age" field, in seconds).
-local function GetOribosAge(itemLink)
-	local oeMarketInfo = rawget(_G, "OEMarketInfo")
-	if not itemLink or type(oeMarketInfo) ~= "function" then return nil end
+-- What its "days" field says for an item vendors sell without limit; below it, the days
+-- since the item was last listed when the data was compiled (251: more than 250).
+local ORIBOS_SOLD_BY_VENDORS = 252
 
-	local success, result = pcall(oeMarketInfo, itemLink, {})
-	if success and type(result) == "table" and type(result.age) == "number" then
-		return result.age / SECONDS_PER_DAY
+-- Days since the Oribos Exchange data set was compiled (its "age" field, in seconds). It
+-- keeps the last price of an item no longer listed, so on WoW Forever the days since this
+-- auction house last had the item are added; they say nothing of the regional price that
+-- stands in where it has none.
+local function GetOribosAge(item)
+	local oeMarketInfo = rawget(_G, "OEMarketInfo")
+	if not item or type(oeMarketInfo) ~= "function" then return nil end
+
+	local success, result = pcall(oeMarketInfo, item, {})
+	if not success or type(result) ~= "table" or type(result.age) ~= "number" then return nil end
+	local age = result.age / SECONDS_PER_DAY
+	if JustJunk.IS_FOREVER and type(result.days) == "number" and result.days < ORIBOS_SOLD_BY_VENDORS
+		and type(result.market) == "number" and result.market > 0 then
+		age = age + result.days
 	end
-	return nil
+	return age
+end
+
+-- True on WoW Forever when its data set, which covers every item listed in the region, was
+-- compiled lately. It tells its age only along with a price, so a reference item is asked.
+local function IsOribosDataRecent()
+	if not JustJunk.IS_FOREVER then return false end
+	for _, itemID in ipairs(REFERENCE_ITEM_IDS) do
+		local age = GetOribosAge(itemID)
+		if age and age <= OLD_PRICE_DAYS then return true end
+	end
+	return false
 end
 
 ----------------------------------------------------------------------
@@ -941,16 +977,19 @@ function JustJunk.MarketEngine.GetPrice(itemLink, preferredSource)
 	local cached, source = GetFromCache(cacheKey)
 	if cached ~= nil then return cached, source end
 	
-	local tryOrder = GetOrderedSourceIDs(preferredSource)
-	-- OneForAll alone prices each random-bonus variant of a piece of gear, so with no
-	-- preferred source its price for this very variant is asked first.
+	local isVariant = type(itemLink) == "string" and select(3, OneForAllVariantKey(itemLink))
+	local tryOrder = GetOrderedSourceIDs(preferredSource, isVariant)
+	-- OneForAll scans each random-bonus variant of a piece of gear, so with no preferred
+	-- source its price for this very variant is asked first.
 	if (preferredSource or "auto") == "auto" and JustJunk.MarketEngine.IsSourceAvailable("oneforall") then
 		local _, isVariantPrice = OneForAllLookup(itemLink)
-		if isVariantPrice then tryOrder = SOURCE_ORDERS.oneforall end
+		if isVariantPrice then tryOrder = VARIANT_SOURCE_ORDERS.oneforall end
 	end
 	
-	-- Try sources in order: the first fresh price wins, else the first old one.
-	local oldPrice, oldSource, pending
+	-- Try sources in order: the first fresh price wins, else the first old one. On WoW
+	-- Forever Oribos Exchange, asked last, also waits for a source still loading, and its
+	-- old price replaces an older one.
+	local oldPrice, oldSource, oldAge, pending
 	for _, sourceID in ipairs(tryOrder) do
 		if JustJunk.MarketEngine.IsSourceAvailable(sourceID) then
 			if IsSourcePending(sourceID) then
@@ -958,13 +997,14 @@ function JustJunk.MarketEngine.GetPrice(itemLink, preferredSource)
 			else
 				local price = GetPriceBySource(sourceID, itemLink)
 				if price > 0 then
-					local _, _, isOld = GetPriceAge(sourceID, itemLink)
-					if not isOld then
+					local age, _, isOld = GetPriceAge(sourceID, itemLink)
+					local isFiller = JustJunk.IS_FOREVER and sourceID == "oribos"
+					if not isOld and not (isFiller and pending) then
 						SetCache(cacheKey, price, sourceID)
 						return price, sourceID
 					end
-					if not oldSource then
-						oldPrice, oldSource = price, sourceID
+					if not oldSource or (isFiller and age and oldAge and age < oldAge) then
+						oldPrice, oldSource, oldAge = price, sourceID, age
 					end
 				end
 			end
@@ -990,6 +1030,20 @@ function JustJunk.MarketEngine.GetPrice(itemLink, preferredSource)
 	return 0, "no_data"
 end
 
+-- Whether a source that has read its prices made a reading in the last OLD_PRICE_DAYS
+-- days that would have priced the item.
+local function HasRecentReading(itemLink)
+	for _, sourceID in ipairs(SORTED_SOURCE_IDS) do
+		local config = PRICING_SOURCES[sourceID]
+		local recentFunc = config.recentScanFunc and JustJunk.MarketEngine[config.recentScanFunc]
+		if recentFunc and JustJunk.MarketEngine.IsSourceAvailable(sourceID)
+			and not IsSourcePending(sourceID) and recentFunc(itemLink) then
+			return true
+		end
+	end
+	return false
+end
+
 -- How far the auction value of an item can be trusted, then why:
 --   "fresh"   a source has a price and does not call it old
 --   "old"     the source says its price is more than OLD_PRICE_DAYS days old, or that
@@ -999,7 +1053,8 @@ end
 --             priced the item
 --   nil       no price source is installed, or none that prices this kind of item;
 --             one has yet to read its prices; or a recent reading would have priced
---             the item and it simply was not listed (nothing the player could update)
+--             the item and it simply was not listed (nothing the player could update),
+--             on WoW Forever also when Oribos Exchange still has an old price for it
 -- A source that cannot report an age counts as fresh: no guessing. Whether an
 -- item's decision depends on its auction value at all is the caller's question
 -- (ItemEngine.GetStaleAuctionValue).
@@ -1010,12 +1065,18 @@ function JustJunk.MarketEngine.GetValueState(itemLink, preferredSource)
 		local why = "price age unknown"
 		if age then why = string.format("price is %d days old", math.floor(age)) end
 		if note then why = why .. ", " .. note end
-		if isOld then return "old", why end
+		if isOld then
+			if JustJunk.IS_FOREVER and source == "oribos" and HasRecentReading(itemLink) then
+				return nil, why .. ", not listed in a recent scan"
+			end
+			return "old", why
+		end
 		return "fresh", why
 	end
 
 	if source == "pending" then return nil, "a price source has not read its prices yet" end
 	if source ~= "no_data" then return nil, "no item to price" end
+	if HasRecentReading(itemLink) then return nil, "no price after a recent scan" end
 	local installed, couldPrice, pending = false, false, false
 	for _, sourceID in ipairs(SORTED_SOURCE_IDS) do
 		if JustJunk.MarketEngine.IsSourceAvailable(sourceID) then
@@ -1023,12 +1084,8 @@ function JustJunk.MarketEngine.GetValueState(itemLink, preferredSource)
 			installed = true
 			if IsSourcePending(sourceID) then
 				pending = true
-			else
-				if not config.gearOnly or IsGear(itemLink) then couldPrice = true end
-				local recentFunc = config.recentScanFunc and JustJunk.MarketEngine[config.recentScanFunc]
-				if recentFunc and recentFunc(itemLink) then
-					return nil, "no price after a recent scan"
-				end
+			elseif not config.gearOnly or IsGear(itemLink) then
+				couldPrice = true
 			end
 		end
 	end
@@ -1059,6 +1116,7 @@ JustJunk.MarketEngine.GetAuctionatorPrice = GetAuctionatorPrice
 JustJunk.MarketEngine.GetOribosPrice = GetOribosPrice
 JustJunk.MarketEngine.GetAuctionatorAge = GetAuctionatorAge
 JustJunk.MarketEngine.GetOribosAge = GetOribosAge
+JustJunk.MarketEngine.IsOribosDataRecent = IsOribosDataRecent
 JustJunk.MarketEngine.CheckOneForAll = CheckOneForAll
 JustJunk.MarketEngine.CheckMastercraft = CheckMastercraft
 JustJunk.MarketEngine.GetOneForAllPrice = GetOneForAllPrice

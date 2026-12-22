@@ -68,20 +68,27 @@ A sellable verdict still goes through `CheckAuctionValue`, so an unpriced tradea
 asks its sources in order and returns a price above zero with its source ID, or `0, "no_data"`
 (or `0, "pending"`, see below).
 The order is TSM, Auctionator, Oribos Exchange, OneForAll, Mastercraft, BootyBayBroker (source IDs
-`tsm`, `auctionator`, `oribos`, `oneforall`, `mastercraft`, `bootybaybroker`); a preferred source
-(`merchant.preferredPricingSource`) moves to the front. Two rules sit on top of the order:
+`tsm`, `auctionator`, `oribos`, `oneforall`, `mastercraft`, `bootybaybroker`); on WoW Forever Oribos
+Exchange comes last, as filler for items the player's own scans have no fresh price for (its prices
+are a median over days, theirs are of the moment). A preferred source
+(`merchant.preferredPricingSource`) moves to the front. These rules sit on top of the order:
 
 - With no preferred source (`auto` or nil), gear whose very random-bonus variant has a price in
-  the OneForAll scan asks OneForAll first: it is the only source with a saved price per variant.
+  the OneForAll scan asks OneForAll first: it is the player's own scan of that very variant.
+- On WoW Forever a link that names a random-bonus variant asks Oribos Exchange third, as on Retail:
+  its data has a price per item, item level and bonus name, while Mastercraft's price is the lowest
+  of all variants and BootyBayBroker's and OneForAll's can be the item's own.
 - Fresh first: walking the order, the first fresh price wins, whichever source has it. A price is
   old when its source reports an age above `OLD_PRICE_DAYS`, or marks it old itself (see
   Mastercraft below); a source that cannot report an age is fresh. When no source has a fresh
-  price, the first price in order is returned and its state is `"old"`. With one price source
+  price, the first price in order is returned and its state is `"old"`; on WoW Forever Oribos
+  Exchange's replaces it when both ages are known and its is the lower. With one price source
   installed nothing changes: its price is returned whatever its age.
 
 A source that is installed but has not read its prices yet (BootyBayBroker before its
 `PricesReady()`) is skipped: it has no answer, which is not "no price". Another source's fresh
-price is used meanwhile. If none has one (no price, or only an old one, which the loading source
+price is used meanwhile, except that of Oribos Exchange on WoW Forever when it is asked after the
+loading source: it is only filler. If none has one (no price, or only an old one, which the loading source
 might replace), `GetPrice` returns `0, "pending"` instead of `0, "no_data"`. A source is waited
 for at most 120 seconds from when it was first seen not ready (`PENDING_MAX`); after that it
 counts as having no price until it is ready, so a source that never finishes does not hold
@@ -114,7 +121,7 @@ trusted, then why:
 | `"fresh"` | A source has a price and does not call it old, or cannot report an age |
 | `"old"` | The source reports an age above `MarketEngine.OLD_PRICE_DAYS` (7) days, or marks the price old itself |
 | `"missing"` | A price source that prices this kind of item is installed, none has a price, and no reading of the last `OLD_PRICE_DAYS` days would have priced the item (see [Scan recency](#scan-recency)). OneForAll prices weapons and armor only (`gearOnly`; `C_Item.GetItemInfoInstant` gives an equip location and item class Weapon or Armor), so by itself it leaves no other kind of item missing. Every other source counts for every item |
-| `nil` | No price source is installed (`"no price source installed"`), or none that prices this kind of item (`"no installed price source prices this kind of item"`); or one has not read its prices yet (`"a price source has not read its prices yet"`, where `GetPrice` answered `"pending"`); or a recent reading would have priced the item and it was not listed (`"no price after a recent scan"`): nothing the player could update |
+| `nil` | No price source is installed (`"no price source installed"`), or none that prices this kind of item (`"no installed price source prices this kind of item"`); or one has not read its prices yet (`"a price source has not read its prices yet"`, where `GetPrice` answered `"pending"`); or a recent reading would have priced the item and it was not listed (`"no price after a recent scan"`): nothing the player could update. On WoW Forever also an old Oribos Exchange price after such a reading (`"..., not listed in a recent scan"`): `GetPrice` still returns that price |
 
 Age comes only from functions read in the installed addons' source on 2026-12-13, each behind
 `rawget`, a type check and `pcall`. A missing function, an error or a non-number is "no age", and
@@ -123,7 +130,7 @@ no age means fresh:
 | Source | Age read | Notes |
 |---|---|---|
 | Auctionator | `Auctionator.API.v1.GetAuctionAgeByItemLink(callerID, itemLink)`, or `GetAuctionAgeByItemID(callerID, itemID)` when the price was found by item ID | Days since the item was last seen in a scan. Returns nil when its price history holds no day for the item, which reads as fresh. Same file on Retail and WoW Forever |
-| Oribos Exchange | `age` field of `OEMarketInfo(itemLink, {})`, in seconds | Age of the whole bundled data set, not of the one item (its per-item `days` field is not read). Installed on Retail only |
+| Oribos Exchange | `age` field of `OEMarketInfo(itemLink, {})`, in seconds | Age of the whole bundled data set. On WoW Forever the item's `days` field (days since this auction house last had it, when the data was compiled; 251 means over 250) is added when the price is the `market` one, since the data keeps the last price of an item no longer listed. Not added: 252 (sold by vendors), and for the `region` price, whose own age the addon does not tell: it can come from other auction houses' old prices and still reads as fresh (a few dozen items per US or EU house, thousands in KR and TW). Retail does not read `days`. Same file on both clients; read in version 1.5.20261222, the first with Forever data. That data sets `copperPrecision`, so prices are exact copper (Retail's are whole silver), and is chosen by region, ruleset and faction |
 | TSM | none | `TSM_API` is read for `GetCustomPriceValue`, `ToItemString` and `GetPriceSourceKeys` only; TSM is not installed on either client here, so no age function could be checked. Always fresh |
 | OneForAll | `t` of the saved scan | One time for the whole scan of that auction house |
 | Mastercraft | `t` of the item's saved entry | When its own scan last saw the item listed. An entry marked `gone` is old whatever its `t` |
@@ -194,7 +201,8 @@ asks). The same rule serves the tooltip note and the merchant chat count.
 | OneForAll | `t` of the saved scan in the last 7 days, for weapons and armor only (`C_Item.GetItemInfoInstant`: an equip location and item class Weapon or Armor). Its scan keeps Bind on Equip gear, so it says nothing about other items. An item whose kind the game cannot tell is not gear |
 | Mastercraft | Never. Its `lastScan` is the time of a scan of the items on its own list |
 | BootyBayBroker | `PricesReady()` and a `"delivered"` figure no older than 7 days for one of Linen Cloth, Strange Dust, Copper Ore, Light Leather, Peacebloom (item IDs 2589, 10940, 2770, 2318, 2447, asked in that order by item ID; the first two are the ones Mastercraft tests for in its `ns.HasPrices`). A delivered reading covers the whole market, so it counts for every item. The answer is kept for 5 seconds |
-| TSM, Oribos Exchange | Never: no scan time to read |
+| Oribos Exchange | WoW Forever: `OEMarketInfo(itemID, {}).age` no greater than 7 days for one of the five reference commodities, asked in order. Its data covers every item listed in the region, so it counts for every item. Retail: never |
+| TSM | Never: no scan time to read |
 
 Nothing is saved for this rule: every answer is read from the price addons when asked. The five
 reference items are classic trade goods. JustJunk has no item table to check them against on
@@ -203,7 +211,7 @@ however many are priced.
 
 Limits where the note shows though updating would not help (it asks once too often):
 
-- TSM, Oribos Exchange and Mastercraft never count as a recent reading. With only those installed,
+- TSM and Mastercraft (and Oribos Exchange on Retail) never count as a recent reading. With only those installed,
   an item nobody lists keeps its note.
 - Auctionator: a whole-market scan at which fewer than three of the five reference commodities were
   listed does not count. Nor does a price it holds without a day in its price history (the age is

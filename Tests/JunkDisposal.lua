@@ -3682,11 +3682,76 @@ tests["an old price gives way to the first fresh one of several"] = function()
 	AddOribos(e, 700, 1)
 	e.OneForAllDB = { ahScan = { ["?-Alliance"] = OneForAllScan(e) } }
 	e.prices[PLAIN_LINK], e.ages[PLAIN_LINK] = 1000, 30
-	AssertPrice(e, PLAIN_LINK, 700, "oribos")
-	assert(State(e, PLAIN_LINK) == "fresh")
-	AssertPrice(e, PLAIN_LINK, 900, "oneforall", "oneforall")
-	AddOribos(e, 700, 30)
 	AssertPrice(e, PLAIN_LINK, 900, "oneforall")
+	assert(State(e, PLAIN_LINK) == "fresh")
+	AssertPrice(e, PLAIN_LINK, 700, "oribos", "oribos")
+	e.OneForAllDB.ahScan["?-Alliance"].t = e.clock - 30 * DAY
+	AssertPrice(e, PLAIN_LINK, 700, "oribos")
+	AddOribos(e, 700, 30)
+	AssertPrice(e, PLAIN_LINK, 1000, "auctionator")
+end
+
+tests["an Oribos Exchange price is as old as the item's last sighting on WoW Forever"] = function()
+	local function Age(forever, days, market, region)
+		local e = NewEnvironment(forever)
+		e.Auctionator = nil
+		e.OEMarketInfo = function(link)
+			if link == 0 then return true end
+			return { input = link, market = market or 700, region = region, age = DAY, days = days }
+		end
+		return e.jj.MarketEngine.GetOribosAge("item:1"), State(e, "item:1")
+	end
+	local age, state = Age(true, 0)
+	assert(age == 1 and state == "fresh")
+	age, state = Age(true, 6)
+	assert(age == 7 and state == "fresh")
+	age, state = Age(true, 7)
+	assert(age == 8 and state == "old", "compiled yesterday, last seen a week before that")
+	age, state = Age(true, 251)
+	assert(state == "old", "over 250 days")
+	-- 252 marks an item vendors sell, not a number of days.
+	age, state = Age(true, 252)
+	assert(age == 1 and state == "fresh", tostring(age))
+	-- The regional price stands in for an item this auction house has not listed.
+	age, state = Age(true, 200, 0, 500)
+	assert(age == 1 and state == "fresh", tostring(age))
+	age, state = Age(true, nil)
+	assert(age == 1 and state == "fresh")
+	-- Retail reads the age of the data set alone.
+	age, state = Age(false, 200)
+	assert(age == 1 and state == "fresh", tostring(age))
+end
+
+tests["recent Oribos Exchange data settles an item nobody lists on WoW Forever"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e = NewEnvironment(forever)
+		e.Auctionator = nil
+		local dataAge, listed = DAY, { [2589] = true }
+		e.OEMarketInfo = function(item, result)
+			if item == 0 then return true end
+			if not listed[item] then return result end
+			return { input = item, market = 20, age = dataAge, days = 0 }
+		end
+		local state, why = State(e, "item:1")
+		if forever then
+			assert(state == nil and why == "no price after a recent scan", tostring(why))
+		else
+			assert(state == "missing", tostring(state))
+		end
+		-- Any one of the reference commodities dates the data.
+		listed = { [2447] = true }
+		assert(State(e, "item:1") == (not forever and "missing" or nil))
+		-- An addon not updated for over a week, or no age to read: the note stays.
+		dataAge = 8 * DAY
+		assert(State(e, "item:1") == "missing")
+		dataAge = nil
+		assert(State(e, "item:1") == "missing")
+		e.OEMarketInfo = function(item)
+			if item == 0 then return true end
+			error("broken")
+		end
+		assert(State(e, "item:1") == "missing")
+	end
 end
 
 tests["one price source alone gives its price whatever its age"] = function()
@@ -4386,6 +4451,92 @@ tests["closing the auction house rereads prices and repaints the bags"] = functi
 	assert(market.GetPrice("item:1") == 900 and repaints == 1, "reread after closing")
 	e.Fire("AUCTION_HOUSE_CLOSED")
 	assert(repaints == 1, "only a close that follows an opening")
+end
+
+tests["Oribos Exchange is asked after every other source on WoW Forever, third on Retail"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e = NewEnvironment(forever)
+		AddOribos(e, 700, 1)
+		local broker = AddBroker(e)
+		broker.figures["item:1"] = { 400, "scan", DAY }
+		local first = forever and "bootybaybroker" or "oribos"
+		local price = forever and 400 or 700
+		for _, preferred in ipairs({ "auto", "tsm", "auctionator", "oneforall", "mastercraft" }) do
+			AssertPrice(e, "item:1", price, first, preferred)
+		end
+		AssertPrice(e, "item:1", 400, "bootybaybroker", "bootybaybroker")
+		AssertPrice(e, "item:1", 700, "oribos", "oribos")
+		-- Nothing else has a price: it fills in.
+		broker.figures["item:1"] = nil
+		AssertPrice(e, "item:1", 700, "oribos")
+	end
+end
+
+tests["Oribos Exchange does not answer for a source that is still loading on WoW Forever"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e = NewEnvironment(forever)
+		AddOribos(e, 700, 1)
+		local broker = AddBroker(e)
+		broker.figures["item:1"] = { 5000, "scan", DAY }
+		broker.ready = false
+		if forever then
+			AssertPrice(e, "item:1", 0, "pending")
+		else
+			AssertPrice(e, "item:1", 700, "oribos")
+		end
+		AssertPrice(e, "item:1", 700, "oribos", "oribos")
+		-- One that never finishes is not waited for all session.
+		e.now = e.now + 121
+		AssertPrice(e, "item:1", 700, "oribos")
+	end
+end
+
+tests["of two old prices Oribos Exchange's wins on WoW Forever when it is the newer one"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e = NewEnvironment(forever)
+		AddPriceAges(e)
+		AddOribos(e, 700, 9)
+		e.prices["item:1"], e.ages["item:1"] = 30, 150
+		AssertPrice(e, "item:1", forever and 700 or 30, forever and "oribos" or "auctionator")
+		e.ages["item:1"] = 8
+		AssertPrice(e, "item:1", 30, "auctionator")
+	end
+end
+
+tests["Oribos Exchange prices a random-bonus version before sources with one price for all versions"] = function()
+	local e = NewEnvironment(true)
+	OnForeverRealm(e)
+	AddPriceAges(e)
+	AddOribos(e, 700, 1)
+	e.MastercraftDB = { pricesUnitFixed = true, prices = { ["us-normal-Alliance"] = { items = {
+		[4567] = { p = 30, t = e.clock - DAY },
+		[15223] = { p = 30, t = e.clock - DAY },
+	} } } }
+	AssertPrice(e, EAGLE_LINK, 700, "oribos")
+	AssertPrice(e, EAGLE_LINK, 700, "oribos", "auctionator")
+	AssertPrice(e, EAGLE_LINK, 30, "mastercraft", "mastercraft")
+	AssertPrice(e, PLAIN_LINK, 30, "mastercraft")
+	-- The scan's own price for this very version still comes first, until it is old.
+	e.OneForAllDB = { ahScan = { ["?-Alliance"] = OneForAllScan(e) } }
+	AssertPrice(e, EAGLE_LINK, 2368, "oneforall")
+	e.OneForAllDB.ahScan["?-Alliance"] = OneForAllScan(e, 30)
+	AssertPrice(e, EAGLE_LINK, 700, "oribos")
+end
+
+tests["an old Oribos Exchange price asks for no update when a recent reading did not list the item"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e = NewEnvironment(forever)
+		AddPriceAges(e)
+		AddOribos(e, 30, 9)
+		assert(State(e, "item:1") == "old")
+		SeeReferenceItems(e, 5, 1)
+		local state, why = State(e, "item:1")
+		assert(state == (not forever and "old" or nil), tostring(state))
+		assert(why:find("price is 9 days old", 1, true), why)
+		-- An old price of the player's own still asks.
+		e.prices["item:1"], e.ages["item:1"] = 500, 8
+		assert(State(e, "item:1") == "old")
+	end
 end
 
 tests["BootyBayBroker's word that its prices changed clears the price cache and repaints the bags"] = function()
