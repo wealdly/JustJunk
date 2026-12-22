@@ -709,15 +709,20 @@ end
 --     professions whose window you have not opened yet. Subclass -> base skill
 --     lines; IDs checked against the Forever item data: Linen 5, Light Leather 6,
 --     Copper Bar 7, Wolf Meat and raw fish 8, Silverleaf 9, Strange Dust 12,
---     Copper Tube 1.
+--     Copper Tube 1. Each profession's main leveling material is here (the most
+--     used type in its recipes on both clients, plus the herbs Inscription mills
+--     and the ore Jewelcrafting prospects); the many types a profession borrows
+--     in a few recipes are not, or nearly every trade good would be kept.
 local CRAFT_SUBCLASS_PROFESSIONS = {
-	[5]  = { 197, 129 },  -- Cloth: Tailoring, First Aid
-	[6]  = { 165 },       -- Leather: Leatherworking
-	[7]  = { 164, 202 },  -- Metal & Stone: Blacksmithing, Engineering
-	[8]  = { 185 },       -- Meat: Cooking
-	[9]  = { 171 },       -- Herb: Alchemy
-	[12] = { 333 },       -- Enchanting: Enchanting
-	[1]  = { 202 },       -- Parts: Engineering
+	[5]  = { 197, 129 },      -- Cloth: Tailoring, First Aid
+	[6]  = { 165 },           -- Leather: Leatherworking
+	[7]  = { 164, 202, 186, 755 }, -- Metal & Stone: Blacksmithing, Engineering, Mining (smelting), Jewelcrafting (prospecting)
+	[8]  = { 185 },           -- Meat: Cooking
+	[9]  = { 171, 773 },      -- Herb: Alchemy, Inscription (milling)
+	[12] = { 333 },           -- Enchanting: Enchanting
+	[1]  = { 202 },           -- Parts: Engineering
+	[4]  = { 755 },           -- Jewelcrafting: Jewelcrafting (Retail)
+	[16] = { 773 },           -- Inscription: Inscription (Retail)
 }
 
 -- Secondary professions every character can learn at any time. Their material

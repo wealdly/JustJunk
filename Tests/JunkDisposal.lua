@@ -1759,6 +1759,27 @@ tests["crafting materials for your professions are kept by type until recipes ar
 	assert(e.jj.ItemEngine.GetBagSlotDecision(0, 1), "toggle off")
 end
 
+tests["every crafting profession keeps its main material before its window is opened"] = function()
+	-- Smelting levels Mining; Jewelcrafting cuts gems and prospects ore; Inscription
+	-- mills herbs into pigments.
+	for _, case in ipairs({
+		{ 186, "Mining", 7, "ore and bars" },
+		{ 755, "Jewelcrafting", 4, "gems" },
+		{ 755, "Jewelcrafting", 7, "ore to prospect" },
+		{ 773, "Inscription", 16, "pigments and inks" },
+		{ 773, "Inscription", 9, "herbs to mill" },
+	}) do
+		local e = NewEnvironment()
+		LoadRealConfig(e)
+		PutMaterial(e, 1, 1, case[3])
+		Crafter(e, { [case[1]] = case[2] })
+		e.jj.ItemEngine.Initialize()
+		e.Fire("SKILL_LINES_CHANGED")
+		local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+		assert(not sell and reason == "crafting material (" .. case[2] .. ")", case[4] .. ": " .. tostring(reason))
+	end
+end
+
 tests["learned recipe reagents add to the material types a profession keeps"] = function()
 	local e = NewEnvironment()
 	LoadRealConfig(e)
