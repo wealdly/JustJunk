@@ -29,12 +29,13 @@ than a false keep.
 | `EvaluateItem` errors, or returns a non-table | Keeps; debug line under the `Item` category |
 | `status == "upgrade"` | Keeps (reason mentions `requirementsNotMet` when set) |
 | `status == "not_upgrade"` and `isUpgrade == false` | Sellable as a confirmed non-upgrade |
-| `reason` is `"off-role primary stats not evaluated"`, `"no hand free for this off-hand item"` or `"off-hand requires a different main hand"` (`SCORER_FALLBACK_REASONS`) | Falls back to the item-level margin; sellable only when that says below margin |
+| `reason` is `"no hand free for this off-hand item"`, `"off-role primary stats not evaluated"` or `"off-hand requires a different main hand"` (`SCORER_FALLBACK_REASONS`) | Falls back to the item-level margin; sellable only when that says below margin |
 | Any other result (for example `status == "unknown"`, which includes combat) | Keeps |
 
-The first two fallback reasons are exact strings JustGear returns from `Services/GearScoring.lua`;
-the third is the off-hand case as an older JustQuest scorer worded it. If JustGear rewords them,
-JustJunk silently stops using the item-level fallback for those items (they are kept, never sold).
+The first fallback reason is the exact string JustGear returns from `Services/GearScoring.lua`. The
+other two come only from older scorers: JustGear before 1.1.0, and the off-hand case as JustQuest
+worded it. If JustGear rewords the first, JustJunk silently stops using the item-level fallback for
+those items (they are kept, never sold).
 
 Gear the class can never use (class masks, a red "Classes:" tooltip line) is sellable before the
 scorer is asked and does not depend on it. Gear whose weapon or armor proficiency is not known yet
@@ -73,7 +74,7 @@ A sellable verdict still goes through `CheckAuctionValue`, so an unpriced tradea
 
 `JustJunk.MarketEngine.GetPrice(itemLink, preferredSource)` ([MarketEngine.lua](../MarketEngine.lua))
 asks its sources in order and returns a price above zero with its source ID, or `0, "no_data"`
-(or `0, "pending"`, see below).
+(or `0, "pending"` or `0, "failed"`, see below).
 The order is TSM, Auctionator, Oribos Exchange, OneForAll, Mastercraft, BootyBayBroker (source IDs
 `tsm`, `auctionator`, `oribos`, `oneforall`, `mastercraft`, `bootybaybroker`); on WoW Forever Oribos
 Exchange comes last, as filler for items the player's own scans have no fresh price for (its prices
@@ -120,9 +121,6 @@ the reason `no price source, auction value unknown` and price source `"no_data"`
 `GetValueState` gives `nil` there, so the `update AH values` note stays away. The two unpriced
 gear sales, greys and bound items do not ask. Not checked in game.
 
-`JustJunk.MarketEngine.GetValueState(itemLink, preferredSource)` returns how far that price can be
-trusted, then why:
-
 The sources, their order and their functions are one table, `SOURCES` in
 [MarketEngine.lua](../MarketEngine.lua); a new source is added there and nowhere else. A price
 function answers the price, a note, and `true` when it failed: an error, text, a table, NaN. When
@@ -131,12 +129,15 @@ the item (`price source failed`) instead of making one of the three sales above.
 gone altogether is not a failure: the addon then reads as not installed. `/jj status` names it ("installed, but its prices can't be
 read"), as it does a loaded addon in which JustJunk finds nothing it can read.
 
+`JustJunk.MarketEngine.GetValueState(itemLink, preferredSource)` returns how far that price can be
+trusted, then why:
+
 | State | Meaning |
 |---|---|
 | `"fresh"` | A source has a price and does not call it old, or cannot report an age |
 | `"old"` | The source reports an age above `MarketEngine.OLD_PRICE_DAYS` (7) days, or marks the price old itself |
 | `"missing"` | A price source that prices this kind of item is installed, none has a price, and no reading of the last `OLD_PRICE_DAYS` days would have priced the item (see [Scan recency](#scan-recency)). OneForAll prices weapons and armor only (`gearOnly`; `C_Item.GetItemInfoInstant` gives an equip location and item class Weapon or Armor), so by itself it leaves no other kind of item missing. Every other source counts for every item |
-| `nil` | No price source is installed (`"no price source installed"`), or none that prices this kind of item (`"no installed price source prices this kind of item"`); or one has not read its prices yet (`"a price source has not read its prices yet"`, where `GetPrice` answered `"pending"`); or a recent reading would have priced the item and it was not listed (`"no price after a recent scan"`): or a source failed to answer (`"a price source failed to answer"`): nothing the player could update. On WoW Forever also an old Oribos Exchange price after such a reading (`"..., not listed in a recent scan"`): `GetPrice` still returns that price |
+| `nil` | No price source is installed (`"no price source installed"`), or none that prices this kind of item (`"no installed price source prices this kind of item"`); or one has not read its prices yet (`"a price source has not read its prices yet"`, where `GetPrice` answered `"pending"`); or a recent reading would have priced the item and it was not listed (`"no price after a recent scan"`); or a source failed to answer (`"a price source failed to answer"`): nothing the player could update. On WoW Forever also an old Oribos Exchange price after such a reading (`"..., not listed in a recent scan"`): `GetPrice` still returns that price |
 
 Age comes only from functions read in the installed addons' source on 2026-12-13, each behind
 `rawget`, a type check and `pcall`. A missing function, an error or a non-number is "no age", and
@@ -315,6 +316,8 @@ function or failed call means "no opinion" and the item is kept.
 - A one-hander while the worn main weapon is two-handed, or the reverse, or any weapon next to a
   worn artifact. Not when `_G.JustPawn.HandednessCase` is a function: JustPawn then makes Pawn
   answer the handedness switch, so its silence is a verdict.
+- `PawnGetItemData` has no data yet for a piece worn in the item's slot (Pawn stops before
+  comparing).
 
 ## Consumed: item lists from the combat helper
 

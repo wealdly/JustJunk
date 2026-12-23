@@ -91,7 +91,7 @@ One word for one fact, shared with JustGear: `no upgrade`, `your call`, `once us
 ## Bank button and launcher
 
 Pull Junk button: header `Pull Junk`, then `Move sell-worthy junk from your bank and warband bank
-into your bags.` (WoW Forever: `from your bank`, it has no warband bank) in white, wrapped, then
+into your bags.` (`from your bank` on WoW Forever, which has no warband bank, and with Include Warband Bank off) in white, wrapped, then
 `Drag to move.` in `#808080`. Minimap/broker launcher: `JustJunk`, then `At the bank: click to pull
 junk into your bags.` in white, wrapped.
 
