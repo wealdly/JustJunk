@@ -19,6 +19,7 @@ order live in [JustJunk.toc](../JustJunk.toc); defaults live in
 | Offline tests | [DEV_TOOLING.md](DEV_TOOLING.md#tests) |
 | Lua static checks | [DEV_TOOLING.md](DEV_TOOLING.md#lua-static-analysis) |
 | After a client patch or addon updates: names that are gone | [DEV_TOOLING.md](DEV_TOOLING.md#contract-check) |
+| After a WoW Forever content patch: the shipped reagent list | [DEV_TOOLING.md](DEV_TOOLING.md#forever-recipe-reagents) |
 | Runtime test sync | [DEV_TOOLING.md](DEV_TOOLING.md#runtime-test-sync) |
 | Build and release | [DEV_TOOLING.md](DEV_TOOLING.md#build-and-release) |
 

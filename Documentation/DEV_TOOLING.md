@@ -45,6 +45,15 @@ of both clients, and prints what is gone. A renamed one raises no error in game,
 client patch (first refresh the mirrors with `..\..\reference\update-sources.ps1`) or after addon
 updates. Add a row when JustJunk starts reading a new name.
 
+## Forever recipe reagents
+
+`python tools/gen_forever_reagents.py <build>` downloads two of the client's tables for that build
+from https://wago.tools and rewrites [ForeverReagents.lua](../ForeverReagents.lua). Run it after a
+WoW Forever content patch; a recipe it misses is still learned when the profession window is opened.
+On 2026-12-23 the list for build 1.60.1.71542 held everything saved from the full profession windows
+of the eleven professions then read, except two Engineering reagents. Some saved readings hold only a few
+of a profession's recipes, so the list is used beside a reading, not only without one.
+
 ## Runtime test sync
 
 Edit and test in the development checkout, never in the runtime copy

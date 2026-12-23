@@ -19,6 +19,7 @@ default thresholds and a short list of client behaviours.
 | Where | Forever behaviour |
 |---|---|
 | `Config_Data.lua` defaults | Lower keep-above thresholds; per sale for gear and recipes, per item for consumables and trade goods, on both clients. |
+| `ForeverReagents.lua` | Every reagent of every Forever recipe by profession, so materials are kept before a profession window was opened, and beside a reading of part of it. Generated: [DEV_TOOLING.md](DEV_TOOLING.md#forever-recipe-reagents). Retail relies on the window and the material types. |
 | `Config_UI.lua` | Shows the Forever threshold controls and hides the Retail-only ones, including Include Warband Bank (Forever has no warband bank). |
 | `Config_Core.lua`, `ItemEngine.lua` | Forever-specific item checks and gear-scoring events. |
 | `ItemEngine.lua` `CORE_PROFESSIONS` | First Aid (129) keeps cloth before it is learned. Retail removed First Aid (its profession book reads only Cooking, Fishing and Archaeology as secondary), so Retail has Cooking alone. |
