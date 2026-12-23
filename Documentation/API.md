@@ -1,8 +1,14 @@
 # Cross-addon contracts
 
-What JustJunk reads from other addons and what it exposes to them. Every entry was checked
-against the code on 2026-12-11; none of it has been exercised in game by an agent. Verify the
-named function before relying on a detail here, and update this page when a contract changes.
+What JustJunk reads from other addons and what it exposes to them. Checked against the code, not
+in game. Verify the named function before relying on a detail here, and update this page when a
+contract changes. `python tools/check_contracts.py` looks for the names below in the installed
+addons; see [DEV_TOOLING.md](DEV_TOOLING.md).
+
+Anything another addon answers is read under `pcall` with a type check. A failed answer keeps the
+item, with two exceptions: without a verdict from JustGear, Retail falls back to item level, and
+without QuestieDB only the item names in the quest log protect quest items. An error that gets past those checks keeps the item too (`"decision
+failed"`), and the first one of a session goes to the game's error handler.
 
 ## Consumed: gear scoring
 
@@ -18,7 +24,8 @@ than a false keep.
 
 | Result | JustJunk does |
 |---|---|
-| No scorer (neither addon loaded, or not version 1) | Keeps non-grey gear, except armor whose proficiency is not known yet (sellable as "armor you can't wear yet"); `/jj status` shows "Gear scoring: unavailable" |
+| A scorer that is not version 1 or has no `EvaluateItem` | Keeps non-grey gear; "Gear scoring: unavailable" as below |
+| No scorer (neither addon loaded) | Keeps non-grey gear, except armor whose proficiency is not known yet (sellable as "armor you can't wear yet"); `/jj status` shows "Gear scoring: unavailable" |
 | `EvaluateItem` errors, or returns a non-table | Keeps; debug line under the `Item` category |
 | `status == "upgrade"` | Keeps (reason mentions `requirementsNotMet` when set) |
 | `status == "not_upgrade"` and `isUpgrade == false` | Sellable as a confirmed non-upgrade |
@@ -91,9 +98,9 @@ price is used meanwhile, except that of Oribos Exchange on WoW Forever when it i
 loading source: it is only filler. If none has one (no price, or only an old one, which the loading source
 might replace), `GetPrice` returns `0, "pending"` instead of `0, "no_data"`. A source is waited
 for at most 120 seconds from when it was first seen not ready (`PENDING_MAX`); after that it
-counts as having no price until it is ready, so a source that never finishes does not hold
+counts as having no price until it is ready (`"failed"` when its ready check itself fails), so a source that never finishes does not hold
 decisions for the session. That
-answer is kept for 5 seconds (`PENDING_TTL`), so tooltips and bag markers do not ask every source
+answer is kept for 5 seconds (`NO_PRICE_TTL`), so tooltips and bag markers do not ask every source
 each time; `MarketEngine.ClearCache()`, which BootyBayBroker's price-update callback calls, ends
 the wait at once.
 
@@ -116,12 +123,20 @@ gear sales, greys and bound items do not ask. Not checked in game.
 `JustJunk.MarketEngine.GetValueState(itemLink, preferredSource)` returns how far that price can be
 trusted, then why:
 
+The sources, their order and their functions are one table, `SOURCES` in
+[MarketEngine.lua](../MarketEngine.lua); a new source is added there and nowhere else. A price
+function answers the price, a note, and `true` when it failed: an error, text, a table, NaN. When
+no source has a price and one failed, `GetPrice` answers `0, "failed"` and `CheckAuctionValue` keeps
+the item (`price source failed`) instead of making one of the three sales above. A name that is
+gone altogether is not a failure: the addon then reads as not installed. `/jj status` names it ("installed, but its prices can't be
+read"), as it does a loaded addon in which JustJunk finds nothing it can read.
+
 | State | Meaning |
 |---|---|
 | `"fresh"` | A source has a price and does not call it old, or cannot report an age |
 | `"old"` | The source reports an age above `MarketEngine.OLD_PRICE_DAYS` (7) days, or marks the price old itself |
 | `"missing"` | A price source that prices this kind of item is installed, none has a price, and no reading of the last `OLD_PRICE_DAYS` days would have priced the item (see [Scan recency](#scan-recency)). OneForAll prices weapons and armor only (`gearOnly`; `C_Item.GetItemInfoInstant` gives an equip location and item class Weapon or Armor), so by itself it leaves no other kind of item missing. Every other source counts for every item |
-| `nil` | No price source is installed (`"no price source installed"`), or none that prices this kind of item (`"no installed price source prices this kind of item"`); or one has not read its prices yet (`"a price source has not read its prices yet"`, where `GetPrice` answered `"pending"`); or a recent reading would have priced the item and it was not listed (`"no price after a recent scan"`): nothing the player could update. On WoW Forever also an old Oribos Exchange price after such a reading (`"..., not listed in a recent scan"`): `GetPrice` still returns that price |
+| `nil` | No price source is installed (`"no price source installed"`), or none that prices this kind of item (`"no installed price source prices this kind of item"`); or one has not read its prices yet (`"a price source has not read its prices yet"`, where `GetPrice` answered `"pending"`); or a recent reading would have priced the item and it was not listed (`"no price after a recent scan"`): or a source failed to answer (`"a price source failed to answer"`): nothing the player could update. On WoW Forever also an old Oribos Exchange price after such a reading (`"..., not listed in a recent scan"`): `GetPrice` still returns that price |
 
 Age comes only from functions read in the installed addons' source on 2026-12-13, each behind
 `rawget`, a type check and `pcall`. A missing function, an error or a non-number is "no age", and
@@ -131,7 +146,7 @@ no age means fresh:
 |---|---|---|
 | Auctionator | `Auctionator.API.v1.GetAuctionAgeByItemLink(callerID, itemLink)`, or `GetAuctionAgeByItemID(callerID, itemID)` when the price was found by item ID | Days since the item was last seen in a scan. Returns nil when its price history holds no day for the item, which reads as fresh. Same file on Retail and WoW Forever |
 | Oribos Exchange | `age` field of `OEMarketInfo(itemLink, {})`, in seconds | Age of the whole bundled data set. On WoW Forever the item's `days` field (days since this auction house last had it, when the data was compiled; 251 means over 250) is added when the price is the `market` one, since the data keeps the last price of an item no longer listed. Not added: 252 (sold by vendors), and for the `region` price, whose own age the addon does not tell: it can come from other auction houses' old prices and still reads as fresh (a few dozen items per US or EU house, thousands in KR and TW). Retail does not read `days`. Same file on both clients; read in version 1.5.20261222, the first with Forever data. That data sets `copperPrecision`, so prices are exact copper (Retail's are whole silver), and is chosen by region, ruleset and faction |
-| TSM | none | `TSM_API` is read for `GetCustomPriceValue`, `ToItemString` and `GetPriceSourceKeys` only; TSM is not installed on either client here, so no age function could be checked. Always fresh |
+| TSM | none | `TSM_API` is read for `GetCustomPriceValue` and `ToItemString` only, with `rawget`, since the table raises an error for a name it does not have; TSM is not installed on either client here, so no age function could be checked. Always fresh |
 | OneForAll | `t` of the saved scan | One time for the whole scan of that auction house |
 | Mastercraft | `t` of the item's saved entry | When its own scan last saw the item listed. An entry marked `gone` is old whatever its `t` |
 | BootyBayBroker | third answer of `BootyBayBrokerAPI.GetItemPrice(item)`, in seconds | nil where it does not know the age, which reads as fresh |
@@ -140,7 +155,7 @@ no age means fresh:
 
 OneForAll and Mastercraft have no public price function (their source was read on 2026-12-13), so
 their saved variables are read: read-only, `rawget` and a type check at every level, by key only
-(no walk over their tables). Any other shape is no price. Neither is asked on Retail, where
+(no walk over their tables). An entry for the item in another shape is `"failed"`; any other shape is no price. Neither is asked on Retail, where
 neither global exists.
 
 | Source | Counts as installed | Price |
@@ -161,11 +176,8 @@ Keys are rebuilt as each addon builds them, and tested against keys and links fr
   [MarketEngine.lua](../MarketEngine.lua). When `GetRealmName()` gives an empty name Mastercraft
   guesses the server from its own records; JustJunk does not, and reads no price then.
 
-Public functions are preferred should they appear, each under `pcall`; none exists today, so their
-signatures are an assumption to confirm with the authors: `OneForAll_API.GetAuctionPrice(itemLink)`
-returning copper and `OneForAll_API.GetAuctionScanAge()` returning seconds;
-`Mastercraft_API.GetPrice(itemID)` returning copper and the time seen (a price without a time seen
-is taken as passed on from another addon and ignored; it carries no `gone` mark).
+Neither offers a public price function (`OneForAll_API` exists, without one). Should one appear,
+reading it is better than reading saved data.
 
 ### BootyBayBroker
 
@@ -179,7 +191,7 @@ hands out its calls through a metatable, so the calls themselves are read by pla
 |---|---|
 | `VERSION` | The source exists only while this is `1` and `GetItemPrice` is a function |
 | `GetItemPrice(item)` | `copper, source, ageSeconds`, or a single nil. Asked with the item link. Where that answers nil and the link names one version of a piece of gear (a random suffix or bonus IDs), asked again with the item ID: that is the item's own figure across its versions, not this version's price, and the "why" text and `/jj inspect pricing` say so (`the item's own figure, not this version's`). `source` is `"delivered"` or `"scan"` |
-| `PricesReady()` | While false the source has no answer: it is not asked and gives no price. An item no other source prices is then `"pending"` (kept 5 seconds): nothing is sold for want of its price, and no item is `"missing"`. A failing call reads as false. A version without this call (one with `GetItemPrice` and `VERSION` alone) is taken as ready |
+| `PricesReady()` | While false the source has no answer: it is not asked and gives no price. An item no other source prices is then `"pending"` (kept 5 seconds): nothing is sold for want of its price, and no item is `"missing"`. While the call raises an error or answers no boolean the source is loading for the same 120 seconds, then `"failed"`. A version without this call (one with `GetItemPrice` and `VERSION` alone) is taken as ready |
 | `RegisterForPriceUpdate("JustJunk", callback)` | Registered once, in `MarketEngine.Initialize` or when the source is first found. The callback clears JustJunk's price cache and repaints the bag markers (`BagMarkers.UpdateAll`). BootyBayBroker calls it at most once a frame and never in combat. Without it (an older version, or a refused registration) a cached price still runs out after 30 seconds, and a "pending" or "no price" answer after 5 |
 
 JustJunk never reads BootyBayBroker's saved variables or its addon object, and calls nothing that
@@ -262,17 +274,13 @@ the bag markers ([MarketEngine.lua](../MarketEngine.lua)). Not checked in game.
 `ItemEngine` registers these through `EventRegistry:RegisterCallback` and repaints bag markers
 (`JustJunk.BagMarkers.UpdateAll()`) on any of them:
 
-- `"JustGear.GearScoringChanged"` (both clients; JustGear fires it from `Services/ClassWeights.lua`)
+- `"JustGear.GearScoringChanged"` (both clients; reason `"scorer"` when the player picks another scorer)
 - `"JustQuest.GearScoringChanged"` (WoW Forever; older JustQuest installs)
 - `"JustPawn.ScoresChanged"` (both clients; JustPawn fires it when its item-level setting
   changes Pawn's scores)
 
 The scorer answers nothing during combat and fires no event when combat ends, so `ItemEngine`
 also repaints on `PLAYER_REGEN_ENABLED` while `GetGearScoring()` returns a scorer.
-
-JustGear does not fire `"JustGear.GearScoringChanged"` when a WoW Forever Pawn scale is picked,
-so markers refresh on the next bag update after that. Nor does it fire one when the Retail Gear
-Scoring choice changes between JustGear and Pawn; the same applies.
 
 ## Consumed: JustGear's tooltip line
 
@@ -307,6 +315,41 @@ function or failed call means "no opinion" and the item is kept.
 - A one-hander while the worn main weapon is two-handed, or the reverse, or any weapon next to a
   worn artifact. Not when `_G.JustPawn.HandednessCase` is a function: JustPawn then makes Pawn
   answer the handedness switch, so its silence is a verdict.
+
+## Consumed: item lists from the combat helper
+
+`AskSpellDB` in [ItemEngine.lua](../ItemEngine.lua) reads the `JustAC-SpellDB` LibStub library, for
+consumables the helper would offer: `GetPrecombatBuffCategory(itemID)`,
+`GetPrecombatBuffItems("food")`, `GetPrecombatBuffCategories()`, `GetBestOwnedBuff(category)`,
+`GetBestRecoveryItem(kind)` and `GetBestHealingItem()`. Without the library or a function there is no
+recommendation. When one of them raises an error or answers something else, consumables are kept (`"combat helper
+failed"`) and other items are judged as usual.
+
+## Consumed: QuestieDB
+
+`GetQuestieDB` in [ItemEngine.lua](../ItemEngine.lua) asks `GetLibQuestieDB(4, addonName)`, the
+documented way in; an older QuestieDB without it is read through `LibQuestieDB.RequireContract(4)`.
+Read: `Quest.Get(questID, field)` for `objectives`, `requiredSourceItems` and `sourceItemId`, and
+`Item.Get(itemID, "itemDrops")`. When any of it fails or the contract is refused, the item names in
+the game's own quest log still protect quest items.
+
+## Consumed: bank frames of a replacement bag addon
+
+[BankEngine.lua](../BankEngine.lua) anchors the Pull Junk button to Baganator's bank window, found by
+its global frame names. Without them the button sits on the game's own bank frame.
+
+## Exposed: prices (read by JustGear)
+
+JustGear's `Services/ResaleValue.lua` reads these on `_G.JustJunk`; its own tests load JustJunk's
+engine files from this checkout.
+
+| Function | Contract |
+|---|---|
+| `MarketEngine.GetPrice(itemLink, preferredSource)` | Copper and the source ID, or 0 and why |
+| `MarketEngine.GetValueState(itemLink, preferredSource)` | State and a "why" text; JustGear shows the text to the player when the state is `"old"` |
+| `MarketEngine.GetAuctionProfit(auctionValue, vendorValue, saleCost)` | Copper gained over vendoring |
+| `MarketEngine.GetSaleCost()` | Copper cost of one sale, from the player's Auction Logistics settings |
+| `ConfigModule.Get("merchant", "preferredPricingSource")` | The source ID to pass as `preferredSource` |
 
 ## Exposed: loot handoff (read by JustLoot)
 

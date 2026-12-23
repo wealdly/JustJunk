@@ -53,7 +53,7 @@ Sell: `no AH value`, `low AH value`, `too few for a slot`, `already known`, `mar
 `can't use yet`, `no upgrade`, `wrong armor type`, `low item level`; a soulbound sale is a bare
 `sell`, except an outgrown consumable's.
 
-Keep: `unknown value`, `AH value loading`, `no price source`, `AH +12 40` with the game's gold and silver coin icons after the numbers (what auctioning gains over vendoring after costs, followed by `each` for consumables and trade goods, which are judged per item; copper is dropped once there is silver, silver from 100 gold up; an icon counts as one character for the 40-character rule; in colour-blind mode the letters g, s, c replace the icons, since the coins differ by colour alone; `worth auctioning` only if the amount is unreadable), `above sell quality`, `<category> selling off`
+Keep: `unknown value`, `AH value loading`, `no price source`, `couldn't check` (another addon or JustJunk itself failed), `AH +12 40` with the game's gold and silver coin icons after the numbers (what auctioning gains over vendoring after costs, followed by `each` for consumables and trade goods, which are judged per item; copper is dropped once there is silver, silver from 100 gold up; an icon counts as one character for the 40-character rule; in colour-blind mode the letters g, s, c replace the icons, since the coins differ by colour alone; `worth auctioning` only if the amount is unreadable), `above sell quality`, `<category> selling off`
 (`junk selling off` for greys), `not learned`, `marked to keep`, `collectible`, `housing`,
 `crafting material`, `<Profession> material`, `<Profession> tool`, `for your class`,
 `decipherable`, `soulbound consumable`, `buff food`, `buff item`, `healing item`, `recovery food`,

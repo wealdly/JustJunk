@@ -12,8 +12,11 @@ returns the first frame `JustLoot.lua` creates (its event frame); a JustLoot cha
 timing or event handling can fail them without any JustJunk change. Fix the expectation in the
 JustLoot handoff test, not JustJunk, when only JustLoot moved.
 
-Each case is a `tests["..."]` entry in the file; `PASS`/`FAIL` lines name it. For a bug in logic
-the tests can reach, add the failing case first.
+Each case is a `tests["..."]` entry in the file; a `FAIL` line names it, and a duplicate name
+stops the run. For a bug in logic the tests can reach, add the failing case first.
+
+JustGear's `Tests/ForeverGearScoring.lua` loads JustJunk's `Config_Data`, `Utils`, `MarketEngine`
+and `ItemEngine` from this checkout, so run its `python tools/run_lua_tests.py` too after changing one.
 
 The engines cache WoW globals as file locals at load (`local GetInventoryItemLink = ...`), so a
 test that replaces one after `NewEnvironment()` has no effect. Route such mocks through `env`
@@ -33,6 +36,14 @@ Lua 5.1 compile limits (60 upvalues and 200 locals per function). Add no errors 
 
 `read_globals` in [.luacheckrc](../.luacheckrc) lists the WoW API the addon actually uses. Add a
 name only after confirming the API exists.
+
+## Contract check
+
+`python tools/check_contracts.py [WoW folder] [UI source folder]` looks up the client enum values
+and the names of other addons that JustJunk reads, in the UI source mirrors and the installed addons
+of both clients, and prints what is gone. A renamed one raises no error in game, so run it after a
+client patch (first refresh the mirrors with `..\..\reference\update-sources.ps1`) or after addon
+updates. Add a row when JustJunk starts reading a new name.
 
 ## Runtime test sync
 

@@ -11,19 +11,16 @@ order live in [JustJunk.toc](../JustJunk.toc); defaults live in
 | Player features, configuration and optional integrations | [Project README](../README.md) |
 | Item tooltip line: look, words, when it shows | [TOOLTIP_STYLE.md](TOOLTIP_STYLE.md) |
 | Shared Retail/Forever rules and client differences | [CLIENT_COMPAT.md](CLIENT_COMPAT.md#rules) |
-| Gear scoring read from JustGear, scoring events, Pawn on Retail | [API.md](API.md#consumed-gear-scoring-wow-forever-only) |
+| Gear scoring read from JustGear, scoring events, Pawn on Retail | [API.md](API.md#consumed-gear-scoring) |
 | Functions JustLoot calls (Make Room handoff, loot priority) | [API.md](API.md#exposed-loot-handoff-read-by-justloot) |
+| Prices JustGear reads | [API.md](API.md#exposed-prices-read-by-justgear) |
+| QuestieDB, combat helper item lists, replacement bank frames | [API.md](API.md#consumed-questiedb) |
 | Auction price sources, their order, price age and scan recency | [API.md](API.md#consumed-auction-prices-and-their-age) |
 | Offline tests | [DEV_TOOLING.md](DEV_TOOLING.md#tests) |
 | Lua static checks | [DEV_TOOLING.md](DEV_TOOLING.md#lua-static-analysis) |
+| After a client patch or addon updates: names that are gone | [DEV_TOOLING.md](DEV_TOOLING.md#contract-check) |
 | Runtime test sync | [DEV_TOOLING.md](DEV_TOOLING.md#runtime-test-sync) |
 | Build and release | [DEV_TOOLING.md](DEV_TOOLING.md#build-and-release) |
-
-## Historical
-
-| Document | Scope / caution |
-|---|---|
-| [CLIENT_COMPAT.md](CLIENT_COMPAT.md#retailforever-merge-2026-11-17) | The 2026-11-17 Retail/Forever merge: what changed for both clients and why no gate was needed |
 
 ## Maintenance
 
