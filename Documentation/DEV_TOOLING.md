@@ -51,7 +51,8 @@ updates. Add a row when JustJunk starts reading a new name.
 from https://wago.tools and rewrites [ForeverReagents.lua](../ForeverReagents.lua). Run it after a
 WoW Forever content patch; a recipe it misses is still learned when the profession window is opened.
 On 2026-12-23 the list for build 1.60.1.71542 held everything saved from the full profession windows
-of the eleven professions then read, except two Engineering reagents. Some saved readings hold only a few
+of the eleven professions then read, except two Engineering reagents;
+build 1.60.1.71619 has the same list. Some saved readings hold only a few
 of a profession's recipes, so the list is used beside a reading, not only without one.
 
 ## Runtime test sync
