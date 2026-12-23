@@ -7,7 +7,11 @@ JustJunk.SortEngine = {}
 
 local C_Container = C_Container
 local InCombatLockdown = InCombatLockdown
-local POST_SALE_DELAY = 0.2
+-- Seconds to wait for sold items to leave the bags before tidying anyway.
+local MAX_SALE_WAIT = 2
+
+local frame = CreateFrame("Frame")
+local sentSales = nil -- the sales a tidy is waiting for, or nil
 
 -- Never sort while a bank or guild bank is open. Query the interaction manager,
 -- not just the frames: a custom bag addon can hide BankFrame while the bank is
@@ -36,10 +40,35 @@ local function SafeToSort()
 	return true
 end
 
--- Quick tidy right after the addon's own auto-sale, to compact the emptied slots.
--- Part of the auto-sell flow, so it always runs (safety guards aside).
+local function AllSalesAnswered()
+	for _, sale in ipairs(sentSales) do
+		local info = C_Container.GetContainerItemInfo(sale.bag, sale.slot)
+		if info and info.itemID == sale.itemID then return false end
+	end
+	return true
+end
+
+function JustJunk.SortEngine.CancelSort()
+	sentSales = nil
+	frame:UnregisterEvent("BAG_UPDATE_DELAYED")
+end
+
+local function SortNow()
+	if not sentSales then return end
+	JustJunk.SortEngine.CancelSort()
+	if SafeToSort() then pcall(C_Container.SortBags) end
+end
+
+frame:SetScript("OnEvent", function()
+	if sentSales and AllSalesAnswered() then SortNow() end
+end)
+
+-- Quick tidy after the addon's own auto-sale, to compact the emptied slots. The server
+-- empties them up to half a second after the sale, so it waits for the bag update that
+-- shows them empty. Part of the auto-sell flow, so it always runs (safety guards aside).
 function JustJunk.SortEngine.SortAfterSale()
-	JustJunk.Utils.ScheduleOnce("jj_sort_after_sale", POST_SALE_DELAY, function()
-		if SafeToSort() then pcall(C_Container.SortBags) end
-	end)
+	sentSales = JustJunk.ItemEngine.GetSentSales()
+	if AllSalesAnswered() then return SortNow() end
+	frame:RegisterEvent("BAG_UPDATE_DELAYED")
+	JustJunk.Utils.ScheduleOnce("jj_sort_after_sale", MAX_SALE_WAIT, SortNow)
 end

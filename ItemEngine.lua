@@ -73,6 +73,8 @@ local sellRetryCounts = {}
 -- Session slot key -> the item sold from it. The server takes up to half a second to answer,
 -- and until then the item stays in its slot, locked.
 local triedSales = {}
+-- The greys handed to the game's bulk sale, which the server answers just as late.
+local bulkSales = {}
 local sessionSlots = nil
 local sessionScanIndex = 1
 local sessionReport = nil
@@ -2031,6 +2033,7 @@ function JustJunk.ItemEngine.ResetSellSession()
 	soldThisSession = {}
 	sellRetryCounts = {}
 	triedSales = {}
+	bulkSales = {}
 	lockedRescans = 0
 	consecutiveSellFailures = 0
 	sellSessionAborted = false
@@ -2042,6 +2045,15 @@ end
 function JustJunk.ItemEngine.GetSellSessionReport()
 	ConfirmSales()
 	return sessionReport
+end
+
+-- Everything this session sold or tried to sell whose slot may still be waiting for the
+-- server, as { bag, slot, itemID } records.
+function JustJunk.ItemEngine.GetSentSales()
+	local sent = {}
+	for _, sale in pairs(triedSales) do sent[#sent + 1] = sale end
+	for _, sale in ipairs(bulkSales) do sent[#sent + 1] = sale end
+	return sent
 end
 
 -- Delegate grey (Poor) junk to WoW's native bulk sell, which is instant and
@@ -2059,7 +2071,7 @@ function JustJunk.ItemEngine.SellGreyJunkNatively()
 		return false
 	end
 
-	local greyKeys = {}
+	local greys = {}
 	local count, value = 0, 0
 
 	for bag, slot in JustJunk.Utils.IterateBagSlots() do
@@ -2084,7 +2096,7 @@ function JustJunk.ItemEngine.SellGreyJunkNatively()
 						sellPrice = sp or 0
 					end
 
-					greyKeys[#greyKeys + 1] = GetSessionSlotKey(bag, slot)
+					greys[#greys + 1] = { bag = bag, slot = slot, itemID = info.itemID }
 					count = count + stack
 					value = value + sellPrice * stack
 				end
@@ -2100,8 +2112,9 @@ function JustJunk.ItemEngine.SellGreyJunkNatively()
 		return false
 	end
 
-	for _, key in ipairs(greyKeys) do
-		soldThisSession[key] = true
+	bulkSales = greys
+	for _, sale in ipairs(greys) do
+		soldThisSession[GetSessionSlotKey(sale.bag, sale.slot)] = true
 	end
 
 	sessionReport.soldCount = sessionReport.soldCount + count

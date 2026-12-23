@@ -653,6 +653,7 @@ local function RegisterEvents()
 					or not MerchantFrame or not MerchantFrame:IsShown() then return end
 				merchantSalePaused = true
 				sellingActive = false
+				JustJunk.SortEngine.CancelSort()
 				PrintSaleSummary()
 				JustJunk.Utils.Print("Auto-selling paused for this merchant visit after buyback.")
 			end)
@@ -692,6 +693,8 @@ end
 eventFrame:SetScript("OnEvent", function(self, event, ...)
 	-- Shift, Ctrl or Alt held skips the visit; CLOSED must always clean up.
 	if event == "MERCHANT_SHOW" then
+		-- A tidy still waiting for the last visit's sales would move this visit's items.
+		JustJunk.SortEngine.CancelSort()
 		if JustJunk.Utils.ShouldAutomate() then OnMerchantShow() end
 	elseif event == "MERCHANT_CLOSED" then
 		OnMerchantClosed()
@@ -776,9 +779,8 @@ initFrame:SetScript("OnEvent", function(self, event, loadedAddonName)
 			end
 		end
 		
-		-- Setup events after module initialization
-		JustJunk.Utils.ScheduleOnce('setup_events', 0, JustJunk.SetupEvents)
 		self:UnregisterEvent("ADDON_LOADED")
+		JustJunk.SetupEvents()
 
 		local loadMessage = "JustJunk loaded"
 		if #loadedModules > 0 then

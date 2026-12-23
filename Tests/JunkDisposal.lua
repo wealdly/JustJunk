@@ -188,6 +188,7 @@ local function NewEnvironment(forever)
 	Load("ForeverReagents")
 	Load("MarketEngine")
 	Load("ItemEngine")
+	Load("SortEngine")
 	Load("Core")
 	jj.SetupEvents()
 	env.jj = jj
@@ -3938,6 +3939,103 @@ tests["items marked to sell still sell when equipment sets can't be read"] = fun
 	local bulk = 0
 	e.C_MerchantFrame = { IsSellAllJunkEnabled = function() return true end, SellAllJunkItems = function() bulk = bulk + 1 end }
 	assert(VisitMerchant(e) == "2" and bulk == 0)
+end
+
+-- A merchant that buys greys in bulk; the server empties their slots when e.Answer() is called.
+local function BulkMerchant()
+	local e = NewEnvironment()
+	e.sorts = 0
+	e.C_Container.SortBags = function() e.sorts = e.sorts + 1 end
+	e.Put(0, 1, 1, 10)
+	e.Put(0, 2, 2, 10)
+	e.MerchantFrame = { IsShown = function() return true end }
+	e.C_MerchantFrame = { IsSellAllJunkEnabled = function() return true end, SellAllJunkItems = function() end }
+	e.Answer = function(slot)
+		e.bags[0][slot] = nil
+		e.Fire("BAG_UPDATE_DELAYED")
+	end
+	e.Fire("MERCHANT_SHOW")
+	for _ = 1, 3 do e.Tick(0.3) end
+	return e
+end
+
+tests["bags are tidied once the server has taken the sold items"] = function()
+	local e = BulkMerchant()
+	assert(e.sorts == 0, "greys still in the bags")
+	e.Answer(1)
+	assert(e.sorts == 0, "one grey still in the bags")
+	e.Answer(2)
+	assert(e.sorts == 1, "tidied " .. e.sorts .. " time(s)")
+	e.Fire("BAG_UPDATE_DELAYED")
+	for _ = 1, 3 do e.Tick(60) end
+	assert(e.sorts == 1, "tidied once per sale")
+end
+
+tests["bags are tidied even when a sold item never leaves"] = function()
+	local e = BulkMerchant()
+	e.Answer(1)
+	for _ = 1, 3 do e.Tick(60) end
+	assert(e.sorts == 1, "tidied " .. e.sorts .. " time(s)")
+end
+
+tests["a tidy still waiting does not run into the next merchant visit or a buyback"] = function()
+	for _, case in ipairs({ "visit", "visit with Shift held", "buyback" }) do
+		local e = BulkMerchant()
+		if case == "buyback" then
+			e.BuybackItem(1)
+		else
+			e.Fire("MERCHANT_CLOSED")
+			e.modifier = case ~= "visit"
+			e.Fire("MERCHANT_SHOW")
+		end
+		e.bags[0] = {}
+		e.Put(0, 3, 3, 10)
+		e.Fire("BAG_UPDATE_DELAYED")
+		assert(e.sorts == 0, case)
+		if case == "visit" then
+			for _ = 1, 3 do e.Tick(0.3) end
+			e.Answer(3)
+			assert(e.sorts == 1, "the new sale has its own tidy")
+		else
+			for _ = 1, 3 do e.Tick(60) end
+			assert(e.sorts == 0, case .. ": tidied later")
+		end
+	end
+end
+
+tests["a tidy waits for a single sale the pass gave up waiting for"] = function()
+	local e = NewEnvironment()
+	local sorts = 0
+	e.C_Container.SortBags = function() sorts = sorts + 1 end
+	e.Put(0, 1, 1, 10)
+	e.MerchantFrame = { IsShown = function() return true end }
+	e.C_Container.UseContainerItem = function(bag, slot) e.bags[bag][slot].isLocked = true end
+	e.Fire("MERCHANT_SHOW")
+	for _ = 1, 40 do e.Tick(0.3) end
+	assert(sorts == 0, "the sold item is still there")
+	e.bags[0][1] = nil
+	e.Fire("BAG_UPDATE_DELAYED")
+	assert(sorts == 1, "tidied " .. sorts .. " time(s)")
+end
+
+tests["closing the merchant early still tidies only once every grey is gone"] = function()
+	local e = BulkMerchant()
+	e.Fire("MERCHANT_CLOSED")
+	e.Answer(1)
+	assert(e.sorts == 0, "one grey still in the bags")
+	e.Answer(2)
+	assert(e.sorts == 1, "tidied " .. e.sorts .. " time(s)")
+end
+
+tests["merchant events are heard as soon as the addon has loaded"] = function()
+	local e = NewEnvironment()
+	e.SlashCmdList = {}
+	e.Load("Config_UI")
+	e.Load("Config_Core")
+	local called = 0
+	e.jj.SetupEvents = function() called = called + 1 end
+	e.Fire("ADDON_LOADED", "JustJunk")
+	assert(called == 1, "without waiting a frame")
 end
 
 local function ValueNotes(e)
