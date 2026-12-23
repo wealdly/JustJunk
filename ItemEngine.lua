@@ -1027,18 +1027,10 @@ local function BuildBestConsumables()
 				local entry = owned[info.itemID]
 				if not entry then
 					entry = { itemID = info.itemID, link = info.hyperlink, itemLevel = itemLevel or 0,
-						requiredLevel = requiredLevel or 0, recovery = RECOVERY_SUBCLASSES[subClassID], count = 0,
-						stacks = {} }
+						requiredLevel = requiredLevel or 0, recovery = RECOVERY_SUBCLASSES[subClassID], count = 0 }
 					owned[info.itemID] = entry
 				end
-				local stackCount = info.stackCount or 1
-				local key = GetSessionSlotKey(bag, slot)
-				entry.stacks[key] = true
-				if not entry.largestStack or stackCount > entry.largestCount then
-					entry.largestStack, entry.largestCount = key, stackCount
-					entry.largestBag, entry.largestSlot = bag, slot
-				end
-				entry.count = entry.count + stackCount
+				entry.count = entry.count + (info.stackCount or 1)
 			end
 		end
 	end
@@ -1069,35 +1061,15 @@ local function GetBestOfType(itemData)
 	return name and bestConsumables[name] or nil
 end
 
--- The scan entry when this is the health, mana, food, drink or bandage you would reach
--- for (best usable now, or best for a later level), else nil.
-local function GetBestRecoveryEntry(itemData)
-	if itemData.classID ~= JustJunk.ITEM_CLASS.CONSUMABLE or itemData.quality == 0 then return nil end
-	local best = GetBestOfType(itemData)
-	if not (best and best.recovery) then return nil end
-	if best.usable and best.usable.itemID == itemData.itemID then return best.usable end
-	if best.overall and best.overall.itemID == itemData.itemID then return best.overall end
-	return nil
-end
-
--- One stack of the best is enough. Any other stack of it in the bags is extra (a bank
--- stack is not looked at); the largest stays, the first one found on a tie. The scan is
--- cached, so the kept stack is looked at live: if it has moved or shrunk since, nothing
--- is extra until the bags settle and are scanned again.
-local function IsExtraStack(itemData)
-	local entry = GetBestRecoveryEntry(itemData)
-	if not (entry and itemData.bag and itemData.slot) then return false end
-	local key = GetSessionSlotKey(itemData.bag, itemData.slot)
-	if not entry.stacks[key] or key == entry.largestStack then return false end
-	local kept = C_Container.GetContainerItemInfo(entry.largestBag, entry.largestSlot)
-	return kept ~= nil and kept.itemID == itemData.itemID
-		and (kept.stackCount or 1) >= (itemData.stackCount or 1)
-end
-
--- The best of each type is never sold, however low its level, so a sale can't leave you
--- without: its largest stack, that is.
+-- True for the health, mana, food, drink or bandage you would reach for (best usable now,
+-- or best for a later level): never sold, however low its level or many its stacks, so a
+-- sale can't leave you without.
 local function IsBestRecoveryConsumable(itemData)
-	return GetBestRecoveryEntry(itemData) ~= nil and not IsExtraStack(itemData)
+	if itemData.classID ~= JustJunk.ITEM_CLASS.CONSUMABLE or itemData.quality == 0 then return false end
+	local best = GetBestOfType(itemData)
+	if not (best and best.recovery) then return false end
+	return (best.usable ~= nil and best.usable.itemID == itemData.itemID)
+		or (best.overall ~= nil and best.overall.itemID == itemData.itemID)
 end
 
 -- A reagent for a recipe of any of the player's characters (as learned from their
@@ -1133,21 +1105,12 @@ local function IsOutgrownConsumable(itemData)
 	return not IsKnownReagent(itemData)
 end
 
--- Why a consumable has no claim to its automatic keeps (Well Fed, the helper's picks,
--- soulbound, best of its type), or nil: outgrown, or an extra stack of your best. Such
--- a consumable stays only for a clearly better auction profit.
-local function GetLapsedConsumableReason(itemData)
-	if IsOutgrownConsumable(itemData) then return "outgrown consumable" end
-	if IsExtraStack(itemData) then return "extra stack" end
-	return nil
-end
-
 -- Consumables the character's combat helper (JustAC-SpellDB) would offer: every
 -- Well Fed buff food, and its current best owned pick for recovery (food, drink,
 -- bandage), healing potion, and each pre-pull buff (flask or elixir, scroll, weapon
 -- coating). The picks walk long lists, so they are cached briefly rather than
--- recomputed for every bag slot. Being Well Fed food keeps nothing outgrown; neither
--- keeps an extra stack (GetLapsedConsumableReason).
+-- recomputed for every bag slot. Being Well Fed food is not enough once outgrown;
+-- a pick is what you would use right now, so it is kept at any level.
 local RECOMMENDED_TTL = 2
 local recommendedItems, recommendedAt = nil, nil
 
@@ -1184,11 +1147,8 @@ local function GetRecommendedReason(itemData)
 	local libStub = rawget(_G, "LibStub")
 	local spellDB = libStub and libStub("JustAC-SpellDB", true)
 	if not (spellDB and itemID) then return nil end
-	local lapsed = GetLapsedConsumableReason(itemData)
-	-- A pick is what you would use right now, so it holds at any level; one stack of it.
-	if lapsed == "extra stack" then return nil end
-	if not lapsed and type(spellDB.GetPrecombatBuffCategory) == "function"
-		and spellDB.GetPrecombatBuffCategory(itemID) == "food" then
+	if type(spellDB.GetPrecombatBuffCategory) == "function"
+		and spellDB.GetPrecombatBuffCategory(itemID) == "food" and not IsOutgrownConsumable(itemData) then
 		return "pre-pull buff food"
 	end
 	local now = GetTime()
@@ -1227,7 +1187,7 @@ local function GetSkillKeepReason(itemData)
 			-- "Can't be auctioned" is not "worthless": Forever's soulbound consumables
 			-- are quest and battleground rewards (potions, rations, Light of Elune)
 			-- that only this character can use and a vendor buys for copper.
-			if restriction ~= "other" and itemData.quality > 0 and not GetLapsedConsumableReason(itemData)
+			if restriction ~= "other" and itemData.quality > 0 and not IsOutgrownConsumable(itemData)
 				and (itemData.isSoulbound or itemData.bindType == JustJunk.BIND_TYPE.PICKUP) then
 				return "soulbound consumable"
 			end
@@ -1746,10 +1706,9 @@ local function EvaluateCategory(itemData, rule)
 	end
 
 	local keepAbove = categorySettings.keepAbove
-	local lapsed = GetLapsedConsumableReason(itemData)
-	if lapsed then
+	if IsOutgrownConsumable(itemData) then
 		keepAbove = keepAbove * OUTGROWN_KEEP_ABOVE_FACTOR
-		decidingReason = decidingReason or lapsed
+		decidingReason = decidingReason or "outgrown consumable"
 	end
 
 	local shouldSell, reason, source = CheckAuctionValue(itemData, keepAbove, rule.valuePerSlot)
@@ -2556,7 +2515,7 @@ function JustJunk.ItemEngine.Initialize()
 			-- again, so markers painted in combat are redone from its real verdicts.
 			if JustJunk.ItemEngine.GetGearScoring() then OnGearScoringChanged() end
 		elseif event == "BAG_UPDATE_DELAYED" then
-			-- Which consumable is best, and where its kept stack is, follow the bags.
+			-- Which consumable is best follows the bags.
 			bestConsumables = nil
 		elseif event == "SKILL_LINES_CHANGED" then
 			playerProfessions = nil

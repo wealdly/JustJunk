@@ -2305,7 +2305,7 @@ local function AssertDecisions(name, e, expected)
 	for slot, want in ipairs(expected) do
 		local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, slot)
 		local label = name .. ", slot " .. slot .. ": " .. tostring(reason)
-		assert(sell == (want == "outgrown consumable" or want == "extra stack" or want == "sell"), label)
+		assert(sell == (want == "outgrown consumable" or want == "sell"), label)
 		assert(want == "sell" or reason == want, label)
 	end
 end
@@ -2376,36 +2376,38 @@ tests["outgrown consumables need four times the auction profit, crafting materia
 	assert(Keeps({ 6, "Food", { class = 7, subClass = 9, price = 60, count = 20 } }), "trade goods have no level rule")
 end
 
-tests["only the largest stack of your best consumable is kept"] = function()
+tests["every stack of your best consumable is kept"] = function()
 	local food = function(count, extra)
 		local options = { subClass = 5, count = count }
 		for k, v in pairs(extra or {}) do options[k] = v end
 		return { 15, "Food", options }
 	end
-	AssertDecisions("a full and a partial stack", Consumables(nil, { food(20), food(7, { sameAs = 1 }) }),
-		{ "best of its type", "extra stack" })
-	AssertDecisions("two full stacks", Consumables(nil, { food(20), food(20, { sameAs = 1 }) }),
-		{ "best of its type", "extra stack" })
-	AssertDecisions("the larger stack is kept wherever it sits", Consumables(nil, { food(4), food(20, { sameAs = 1 }) }),
-		{ "extra stack", "best of its type" })
-	-- Being Well Fed food, the helper's recovery pick or soulbound keeps one stack, not every stack.
+	for _, forever in ipairs({ false, true }) do
+		AssertDecisions("three stacks", Consumables(forever, {
+			food(4), food(20, { sameAs = 1 }), food(20, { sameAs = 1 }) }),
+			{ "best of its type", "best of its type", "best of its type" })
+		-- However little it sells for.
+		AssertDecisions("cheap stacks", Consumables(forever, { food(20, { price = 2 }), food(7, { price = 2, sameAs = 1 }) }),
+			{ "best of its type", "best of its type" })
+		-- Every stack of an outgrown one goes.
+		AssertDecisions("outgrown stacks", Consumables(forever, { food(20), food(20, { sameAs = 1 }),
+			{ 5, "Food", { subClass = 5, count = 20 } }, { 5, "Food", { subClass = 5, count = 20, sameAs = 3 } } }),
+			{ "best of its type", "best of its type", "outgrown consumable", "outgrown consumable" })
+	end
 	AssertDecisions("helper pick", Consumables(true, {
 		food(20, { wellFed = true, bound = true }), food(7, { sameAs = 1, wellFed = true, bound = true }),
 	}, { GetBestRecoveryItem = function(kind) return kind == "food" and 101 or nil end }),
-		{ "pre-pull buff food", "extra stack" })
-	-- An extra stack worth clearly more on the auction house is kept: 2s 6c each over the 2s bar.
-	local e = Consumables(true, { food(20), food(20, { sameAs = 1, price = 220 }) })
-	local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 2)
-	assert(not sell, "valuable extra stack: " .. tostring(reason))
-	-- Only the best: two stacks of a lesser food are judged as before (54c each is over 50c).
-	e = Consumables(true, { food(20), { 7, "Food", { subClass = 5, count = 20, price = 60 } },
+		{ "pre-pull buff food", "pre-pull buff food" })
+	-- Lesser food near your level is judged on price, each stack alike (54c each is over 50c).
+	local e = Consumables(true, { food(20), { 7, "Food", { subClass = 5, count = 20, price = 60 } },
 		{ 7, "Food", { subClass = 5, count = 20, price = 60, sameAs = 2 } } })
-	AssertDecisions("lesser food", e, { "best of its type" })
-	sell = e.jj.ItemEngine.GetBagSlotDecision(0, 3)
-	assert(not sell, "a lesser food's second stack keeps its usual rules")
+	for slot = 2, 3 do
+		local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, slot)
+		assert(not sell, "lesser stack in slot " .. slot .. ": " .. tostring(reason))
+	end
 end
 
-tests["buff food and regular food sharing a spell name each keep a stack"] = function()
+tests["buff food and regular food sharing a spell name are each kept"] = function()
 	-- Both eat with "Food". The cheap regular food is higher level; the buff food is
 	-- what the helper lists as Well Fed.
 	local entries = {
@@ -2415,7 +2417,7 @@ tests["buff food and regular food sharing a spell name each keep a stack"] = fun
 		{ 15, "Food", { subClass = 5, count = 6, sameAs = 3 } },
 	}
 	AssertDecisions("with the helper", Consumables(nil, entries),
-		{ "pre-pull buff food", "extra stack", "best of its type", "extra stack" })
+		{ "pre-pull buff food", "pre-pull buff food", "best of its type", "best of its type" })
 end
 
 tests["buff food of each stat is its own type"] = function()
@@ -2432,21 +2434,15 @@ tests["buff food of each stat is its own type"] = function()
 	}), { "pre-pull buff food", "pre-pull buff food" })
 end
 
-tests["a stack moved since the last bag scan is kept, never sold as extra"] = function()
-	local e = Consumables(nil, { { 15, "Food", { subClass = 5, count = 7 } },
-		{ 15, "Food", { subClass = 5, count = 20, sameAs = 1 } } })
+tests["which consumable is best is looked at again once the bags settle"] = function()
+	local e = Consumables(nil, { { 5, "Food", { subClass = 5, count = 20 } }, { 15, "Food", { subClass = 5, count = 20 } } })
 	e.jj.ItemEngine.Initialize()
-	assert(e.jj.ItemEngine.GetBagSlotDecision(0, 1), "the scan sees slot 1 as the smaller stack")
-	-- The player swaps the stacks before the cached scan expires.
-	e.bags[0][1].stackCount, e.bags[0][2].stackCount = 20, 7
-	local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
-	assert(not sell, "the 20 now in slot 1: " .. tostring(reason))
-	-- Bags settle: a fresh scan sees the new layout.
+	assert(e.jj.ItemEngine.GetBagSlotDecision(0, 1), "outgrown beside the better food")
+	-- The better food is eaten up: what is left is the best.
+	e.bags[0][2] = nil
 	e.Fire("BAG_UPDATE_DELAYED")
-	sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+	local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
 	assert(not sell and reason == "best of its type", tostring(reason))
-	sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 2)
-	assert(sell and reason == "extra stack", tostring(reason))
 end
 
 tests["only types whose best is protected can be outgrown"] = function()

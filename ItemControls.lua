@@ -30,7 +30,6 @@ local REASON_TEXT = {
 	["recipe already known"] = "already known",
 	["manual sell override"] = "marked to sell",
 	["outgrown consumable"] = "outgrown",
-	["extra stack"] = "extra stack",
 	["soulbound item - auction value irrelevant"] = false,
 	["quest loot replacement"] = false,
 	-- keep

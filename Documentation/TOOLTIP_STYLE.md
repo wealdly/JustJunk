@@ -49,7 +49,7 @@ A line answers one question: will JustJunk sell this? **No line means JustJunk w
 
 ## Words
 
-Sell: `no AH value`, `low AH value`, `too few for a slot`, `already known`, `marked to sell`, `outgrown`, `extra stack`, `can't use`,
+Sell: `no AH value`, `low AH value`, `too few for a slot`, `already known`, `marked to sell`, `outgrown`, `can't use`,
 `can't use yet`, `no upgrade`, `wrong armor type`, `low item level`; a soulbound sale is a bare
 `sell`, except an outgrown consumable's.
 

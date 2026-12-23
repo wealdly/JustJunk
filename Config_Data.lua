@@ -38,7 +38,7 @@ JustJunk.ConfigData.CATEGORY_CONFIGS = {
 			thresholdKey = "consumableItemKeepAbove",
 			perItem = true,
 			desc = "Sell low-value consumables and related items.",
-			thresholdDesc = "Keep consumables whose AH profit per item, after the AH cut, vendor price and Auction Logistics costs (shared over the stack), is above this, and whose slot makes what a full stack (up to 20) would. Ones you have outgrown (required level 10 or more below yours, with a better one of the same type in your bags) need four times as much. Your best food, drink, bandage and potion of each type is always kept, one stack of it; extra stacks need four times as much too. Consumables your price addon has no price for are sold; with no price addon for them, they are kept.",
+			thresholdDesc = "Keep consumables whose AH profit per item, after the AH cut, vendor price and Auction Logistics costs (shared over the stack), is above this, and whose slot makes what a full stack (up to 20) would. Ones you have outgrown (required level 10 or more below yours, with a better one of the same type in your bags) need four times as much. Your best food, drink, bandage and potion of each type is always kept, every stack of it. Consumables your price addon has no price for are sold; with no price addon for them, they are kept.",
 		},
 		{
 			key = "TradeGoods",
