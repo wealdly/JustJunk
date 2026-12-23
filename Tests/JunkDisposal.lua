@@ -79,7 +79,7 @@ local function NewEnvironment(forever)
 			if item and not item.uncached then
 				return "Item " .. item.id, link, item.quality, 1, item.reqLevel or 1, "", "",
 					item.maxStack, item.equipSlot or "", 0, item.vendor, item.classID,
-					0, item.bindType or 0
+					item.subClass or 0, item.bindType or 0
 			end
 		end,
 		IsBound = function(location) return env.bags[location.bag][location.slot].bound end,
@@ -181,6 +181,7 @@ local function NewEnvironment(forever)
 	jj.ConfigModule = {
 		Get = function(module, key) return (module and profile[module] or profile)[key] end,
 		IsDebugMode = function() return false end,
+		RegisterSettingListener = function() end,
 	}
 	env.settings = profile.merchant
 	Load("Utils")
@@ -695,11 +696,38 @@ tests["externally hidden confirmations cannot leave Make Room stuck waiting fore
 	e.Fire("UI_ERROR_MESSAGE", 1, e.ERR_INV_FULL)
 	e.Tick()
 	local popup = assert(e.popup)
-	e.StaticPopupDialogs[popup.which].OnHide()
+	e.StaticPopupDialogs[popup.which].OnHide({ IsShown = function() return false end }, popup.data)
 	e.popup = nil
 	e.Fire("UI_ERROR_MESSAGE", 1, e.ERR_INV_FULL)
 	e.Tick()
 	assert(e.popup and e.deleted == 0)
+end
+tests["Make Room's Destroy still works after the interface was hidden and shown again"] = function()
+	local hidden = { IsShown = function() return true end }
+	for _, which in ipairs({ "JUSTJUNK_REPLACE_LOOT", "JUSTJUNK_MAKE_ROOM" }) do
+		local e = NewEnvironment()
+		e.Put(0, 1, 1, 1)
+		if which == "JUSTJUNK_REPLACE_LOOT" then e.AddLoot(2, 100) end
+		e.settings.replaceJunkWhenFull = true
+		e.Fire("UI_ERROR_MESSAGE", 1, e.ERR_INV_FULL)
+		e.Tick()
+		for _ = 1, 6 do e.Tick(0.1) end
+		local popup = assert(e.popup, which)
+		assert(popup.which == which, popup.which)
+		e.StaticPopupDialogs[which].OnHide(hidden, popup.data)
+		e.Accept()
+		assert(e.deleted == 1, which)
+	end
+end
+tests["cleanup destroys nothing when another item ends up on the cursor"] = function()
+	local e = NewEnvironment()
+	e.Put(0, 1, 1, 0)
+	e.Put(0, 2, 2, 10000, 1, 0, 20)
+	local pickup = e.C_Container.PickupContainerItem
+	e.C_Container.PickupContainerItem = function() pickup(0, 2) end
+	e.jj.StartJunkCleanup()
+	e.Accept()
+	assert(e.deleted == 0 and e.bags[0][1] and e.bags[0][2] and not e.cursor)
 end
 tests["an externally hidden cleanup confirmation does not block the next one"] = function()
 	local e = NewEnvironment()
@@ -1080,23 +1108,20 @@ local function LoadRealConfig(e)
 	e.Load("Config_UI")
 	e.Load("Config_Core")
 	e.jj.ConfigModule.Initialize()
-	e.settings = e.jj.ConfigModule.GetAll("merchant")
+	e.settings = e.jj.db.profile.merchant
 end
 
-tests["bag markers repaint with a changed setting even when they hear about it first"] = function()
+tests["bag markers repaint with a changed setting"] = function()
 	local e = NewEnvironment()
 	LoadRealConfig(e)
 	e.Load("BagMarkers")
 	e.jj.BagMarkers.Initialize()
 	e.Put(0, 1, 1, 10)
-	e.jj.ItemEngine.ResetSellSession() -- a merchant visit leaves its settings snapshot behind
 	assert(e.jj.ItemEngine.ShouldSellBagSlot(0, 1))
-	-- Listeners run in no fixed order; drop Core's so the marker listener runs alone.
-	e.jj.ConfigModule.UnregisterSettingListener("Core")
 	local marked
 	e.jj.BagMarkers.UpdateAll = function() marked = e.jj.ItemEngine.ShouldSellBagSlot(0, 1) end
 	e.jj.ConfigModule.Set("merchant", "sellGreyJunk", false)
-	assert(marked == false, "repainted with the old snapshot")
+	assert(marked == false, "repainted with the old setting")
 end
 
 -- One bag frame with a button per bag 0 slot; created counts the overlay textures made.
@@ -1141,7 +1166,7 @@ end
 
 -- The addon as loaded in game on an AceDB stub. Returns the environment and a function that
 -- switches to another profile the way AceDB does: the profile is replaced, then callbacks run.
-local function ProfileEnvironment()
+local function ProfileEnvironment(extraModule)
 	local e = NewEnvironment()
 	local db, callbacks = nil, {}
 	local function WithDefaults(profile)
@@ -1158,6 +1183,7 @@ local function ProfileEnvironment()
 	e.SlashCmdList = {}
 	e.Load("Config_UI")
 	e.Load("Config_Core")
+	if extraModule then e.Load(extraModule) end
 	e.Fire("ADDON_LOADED", "JustJunk")
 	return e, function(profile)
 		db.profile = WithDefaults(profile)
@@ -1168,11 +1194,19 @@ end
 tests["a profile switch applies the new profile's keep list and debug mode at once"] = function()
 	local e, Switch = ProfileEnvironment()
 	e.Put(0, 1, 1, 10)
-	e.jj.ItemEngine.ResetSellSession() -- a merchant visit leaves its settings snapshot behind
 	assert(e.jj.ItemEngine.ShouldSellBagSlot(0, 1))
 	Switch({ debugMode = true, merchant = { forceKeepItems = { [1] = true } } })
 	assert(not e.jj.ItemEngine.ShouldSellBagSlot(0, 1), "still judged by the old profile")
 	assert(e.jj.ConfigModule.IsDebugMode() == true)
+end
+
+tests["a new price source clears cached prices before the bag markers repaint"] = function()
+	local e = ProfileEnvironment("BagMarkers")
+	local order = {}
+	e.jj.MarketEngine.ClearCache = function() order[#order + 1] = "clear" end
+	e.jj.BagMarkers.UpdateAll = function() order[#order + 1] = "repaint" end
+	e.jj.ConfigModule.Set("merchant", "preferredPricingSource", "oribos")
+	assert(table.concat(order, ",") == "clear,repaint", table.concat(order, ","))
 end
 
 tests["a profile switch stops a sale the new profile does not allow"] = function()
@@ -1599,6 +1633,17 @@ tests["bank pull button and launcher tooltips are short and client-aware"] = fun
 	end
 end
 
+tests["the pull button names the warband bank only when the pull includes it"] = function()
+	for _, included in ipairs({ true, false }) do
+		local e = NewEnvironment(false)
+		e.jj.ConfigData.defaults.profile.bankPullWarband = included
+		e.Load("BankEngine")
+		local text = ""
+		e.jj.BankEngine.PullButtonTooltip({ SetText = function() end, AddLine = function(_, line) text = text .. line end })
+		assert((text:find("warband bank", 1, true) ~= nil) == included, text)
+	end
+end
+
 tests["closing the bank during a pull reports what was pulled"] = function()
 	local e = NewEnvironment()
 	e.Enum.BagIndex = { CharacterBankTab_1 = 6 }
@@ -1616,6 +1661,33 @@ tests["closing the bank during a pull reports what was pulled"] = function()
 	e.Fire("BANKFRAME_CLOSED")
 	local last = e.messages[#e.messages]
 	assert(last:find("Pulled 1 item(s) from the bank", 1, true), last)
+end
+
+tests["bank pull leaves gear and bags in the warband bank"] = function()
+	local e = NewEnvironment()
+	e.Enum.BagIndex = { AccountBankTab_1 = 12 }
+	e.bags[12], e.sizes[12] = {}, 0
+	e.sizes[0] = 5
+	e.jj.ConfigData.defaults.profile.showBankButton = false
+	-- White armor, weapon and container, then grey armor; all marked to always sell.
+	local classes = { 4, 2, 1, 4 }
+	for slot, classID in ipairs(classes) do
+		local _, item = e.Put(12, slot, slot, 10, 1, slot == 4 and 0 or 1)
+		item.classID = classID
+		e.settings.forceSellItems[slot] = true
+	end
+	e.C_Item.GetItemInfoInstant = function(id)
+		id = type(id) == "number" and id or tonumber(id:match("item:(%d+)"))
+		return id, "", "", "", 0, classes[id], 0
+	end
+	local moved = {}
+	e.C_Container.UseContainerItem = function(bag, slot) moved[#moved + 1] = slot; e.bags[bag][slot] = nil end
+	e.Load("BankEngine")
+	e.jj.BankEngine.Initialize()
+	e.Fire("BANKFRAME_OPENED")
+	e.jj.BankEngine.ScanAndPull()
+	for _ = 1, 6 do e.Tick(1) end
+	assert(table.concat(moved, ",") == "4", "moved " .. table.concat(moved, ","))
 end
 
 tests["individual override management removes only the selected item"] = function()
@@ -1750,12 +1822,6 @@ tests["a few items must still be worth a bag slot"] = function()
 	-- A material your profession gathers counts as a full stack: it refills.
 	sell, reason = Decide(1, 20, 100, function(e, item)
 		item.subClass = 7
-		local getInfo = e.C_Item.GetItemInfo
-		e.C_Item.GetItemInfo = function(link)
-			local results = { getInfo(link) }
-			if results[1] then results[13] = 7 end
-			return unpack(results, 1, 14)
-		end
 		e.GetProfessions = function() return 1 end
 		e.GetProfessionInfo = function() return "Mining", 0, 30, 75, 0, 0, 186 end
 		e.settings.keepCraftingMaterials = false
@@ -1889,6 +1955,7 @@ tests["quest objectives refresh on log changes and stop the native grey sale"] =
 	e.Fire("QUEST_LOG_UPDATE")
 	e.Fire("QUEST_LOG_UPDATE")
 	assert(repaints == 1 and not e.jj.ItemEngine.GetBagSlotDecision(0, 1))
+	e.jj.ItemEngine.ResetSellSession()
 	assert(not e.jj.ItemEngine.SellGreyJunkNatively() and nativeSales == 0, "a quest grey blocks the bulk sale")
 	QuestLog(e, {})
 	e.Fire("QUEST_REMOVED", 7)
@@ -2014,13 +2081,6 @@ end
 local function PutMaterial(e, slot, id, subClass)
 	local _, item = e.Put(0, slot, id, 10, 5, 1, 20)
 	item.classID, item.subClass = e.jj.ITEM_CLASS.TRADEGOOD, subClass
-	local getInfo = e.C_Item.GetItemInfo
-	e.C_Item.GetItemInfo = function(link)
-		local results = { getInfo(link) }
-		local it = e.items[type(link) == "number" and ("item:" .. link) or link]
-		if results[1] and it and it.subClass then results[13] = it.subClass end
-		return unpack(results, 1, 14)
-	end
 end
 
 tests["crafting materials for your professions are kept by type until recipes are learned"] = function()
@@ -2036,7 +2096,6 @@ tests["crafting materials for your professions are kept by type until recipes ar
 	end
 	assert(e.jj.ItemEngine.GetBagSlotDecision(0, 2), "no professions: herbs sold")
 	Crafter(e, { [197] = "Tailoring" })
-	e.Fire("SKILL_LINES_CHANGED")
 	e.jj.ItemEngine.Initialize()
 	e.Fire("SKILL_LINES_CHANGED")
 	sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
@@ -2112,7 +2171,6 @@ tests["learned recipe reagents add to the material types a profession keeps"] = 
 	assert(e.settings.craftReagents == stored, "an unchanged scan does not rewrite settings")
 end
 
--- A bag item of any class and subclass (the base Put reports subclass 0).
 tests["a one-hand weapon is compared with the weaker hand it could replace"] = function()
 	local e = NewEnvironment()
 	local levels = { [16] = 600, [17] = 520 }
@@ -2128,19 +2186,10 @@ tests["a one-hand weapon is compared with the weaker hand it could replace"] = f
 	assert(level == 600, "compared with " .. tostring(level))
 end
 
+-- A bag item of any class and subclass.
 local function PutItemOf(e, slot, id, classID, subClass, vendor, quality, price, count)
 	local bagSlot, item = e.Put(0, slot, id, vendor, count or 1, quality or 1, count and 20 or 1, price)
 	item.classID, item.subClass = classID, subClass
-	if not e.subclassPatched then
-		e.subclassPatched = true
-		local getInfo = e.C_Item.GetItemInfo
-		e.C_Item.GetItemInfo = function(link)
-			local results = { getInfo(link) }
-			local it = e.items[type(link) == "number" and ("item:" .. link) or link]
-			if results[1] and it and it.subClass then results[13] = it.subClass end
-			return unpack(results, 1, 14)
-		end
-	end
 	return bagSlot, item
 end
 
@@ -3118,6 +3167,14 @@ tests["retail does not sell on Pawn's silence where Pawn declined to judge"] = f
 				local getData = e.PawnGetItemData
 				e.PawnGetItemData = function(link) if link ~= "item:901" then return getData(link) end end
 			end, KEEP },
+		{ "a trinket", "INVTYPE_FEET", nil,
+			function(e) e.PawnGetItemData = function(link) return { Link = link, InvType = "INVTYPE_TRINKET", Rarity = 2 } end end, KEEP },
+		{ "an artifact", "INVTYPE_FEET", nil,
+			function(e) e.PawnGetItemData = function(link) return { Link = link, InvType = "INVTYPE_FEET", Rarity = 6 } end end, KEEP },
+		{ "an item Pawn has not loaded", "INVTYPE_FEET", nil,
+			function(e) e.PawnGetItemData = function() return { InvType = "INVTYPE_FEET", Rarity = 2 } end end, KEEP },
+		{ "no visible scale", "INVTYPE_FEET", nil,
+			function(e) e.PawnGetVisibleScaleCount = function() return 0 end end, KEEP },
 		{ "a scale that is not shown hiding one-hand upgrades", ONE_HAND, nil,
 			function(e) e.PawnCommon.Scales.Other = { DoNotShow1HUpgrades = true } end, SELL },
 	}) do
@@ -3864,7 +3921,6 @@ tests["neither saved-scan price source exists until its addon has scan data, on 
 		assert(status.sources.oneforall.name == "OneForAll" and not status.sources.oneforall.available)
 		assert(status.sources.mastercraft.name == "Mastercraft" and not status.sources.mastercraft.available)
 		assert(market.SOURCES.oneforall.price(EAGLE_LINK) == 0 and market.SOURCES.mastercraft.price(PLAIN_LINK) == 0)
-		assert(market.GetOneForAllScanTime() == nil)
 		assert(status.sources.bootybaybroker.name == "BootyBayBroker" and not status.sources.bootybaybroker.available)
 		assert(not market.IsSourceAvailable("bootybaybroker") and market.SOURCES.bootybaybroker.price(PLAIN_LINK) == 0)
 		e.prices[PLAIN_LINK] = 500
@@ -3901,7 +3957,6 @@ tests["OneForAll's scan prices gear by random-bonus variant and by item ID under
 	-- The whole scan has one age.
 	local state, why = State(e, EAGLE_LINK)
 	assert(state == "fresh" and why:find("1 days", 1, true), tostring(why))
-	assert(market.GetOneForAllScanTime() == e.clock - DAY)
 	e.OneForAllDB.ahScan["?-Alliance"].t = e.clock - 8 * DAY
 	assert(State(e, EAGLE_LINK) == "old" and State(e, PLAIN_LINK) == "old")
 
@@ -3938,7 +3993,7 @@ tests["malformed OneForAll data is no price and never an error"] = function()
 		-- The last two hold something for one of the items that is no price.
 		AssertPrice(e, EAGLE_LINK, 0, index == 6 and "failed" or "no_data")
 		AssertPrice(e, PLAIN_LINK, 0, index == 5 and "failed" or "no_data")
-		assert(market.SOURCES.oneforall.age(EAGLE_LINK) == nil and market.GetOneForAllScanTime() == nil, "shape " .. index)
+		assert(market.SOURCES.oneforall.age(EAGLE_LINK) == nil, "shape " .. index)
 	end
 	-- A price without a scan time is a price of unknown age.
 	e.OneForAllDB = { ahScan = { ["?-Alliance"] = { var = { [EAGLE_KEY] = 2368 } } } }
@@ -5200,6 +5255,15 @@ tests["the price source setting offers every price source"] = function()
 	end
 end
 
+tests["inspect pricing reports an item it can't identify"] = function()
+	local e = NewEnvironment()
+	LoadRealConfig(e)
+	e.messages = {}
+	e.SlashCmdList.JUSTJUNK("inspect pricing Linen Cloth")
+	local count, last = #e.messages, tostring(e.messages[#e.messages])
+	assert(count == 1 and last:find("Unable to resolve item input: Linen Cloth", 1, true), count .. " " .. last)
+end
+
 local function IsHidden(node)
 	local hidden = node.hidden
 	if type(hidden) == "function" then hidden = hidden({}) end
@@ -5271,7 +5335,11 @@ tests["settings panel shows the basics and hides the rest until Show Advanced Se
 	assert(e.jj.db.global.showAdvanced == true and toggle.get() == true)
 	for index, node in ipairs(advanced) do assert(not IsHidden(node), "advanced " .. index .. " still hidden") end
 	-- A control's own hidden rule still applies: WoW Forever has no warband bank.
-	assert(IsHidden(general.interface.args.bankPullWarband) == e.jj.IS_FOREVER)
+	local warband = general.interface.args.bankPullWarband
+	assert(IsHidden(warband) == e.jj.IS_FOREVER)
+	e.jj.ConfigModule.Set(nil, "showBankButton", false)
+	assert(not (warband.disabled and warband.disabled()), "the minimap button and /jj bank use it too")
+	e.jj.ConfigModule.Set(nil, "showBankButton", true)
 	assert(IsHidden(selling.gear.args.foreverScoring) == not e.jj.IS_FOREVER)
 	assert(e.jj.ConfigModule.Get("merchant", "cleanupValuePercent") == 5, "tiers never change a saved value")
 end

@@ -213,17 +213,13 @@ local function InstallHooks()
     hooksInstalled = true
 
     local function HookContainer(containerFrame)
-        if not containerFrame or not containerFrame.UpdateItems then return end
+        if not containerFrame.UpdateItems then return end
         hooksecurefunc(containerFrame, "UpdateItems", function(self)
             JustJunk.BagMarkers.UpdateContainer(self)
         end)
     end
 
-    local numBagFrames = rawget(_G, "NUM_TOTAL_BAG_FRAMES") or 13
-    for i = 1, numBagFrames + 1 do
-        HookContainer(rawget(_G, "ContainerFrame" .. i))
-    end
-    HookContainer(rawget(_G, "ContainerFrameCombinedBags"))
+    ForEachContainer(HookContainer)
 
     local eventRegistry = rawget(_G, "EventRegistry")
     if eventRegistry then
@@ -239,35 +235,33 @@ function JustJunk.BagMarkers.Initialize()
     RefreshMarkerSettings()
     InstallHooks()
 
-    if JustJunk.ConfigModule and JustJunk.ConfigModule.RegisterSettingListener then
-        -- Sliders fire rapidly while dragged, so they do not repaint at once; their
-        -- effect shows on the next bag update. Any other merchant setting repaints
-        -- immediately.
-        local SKIP_MARKER_REFRESH = {
-            cleanupValuePercent = true,
-            gearSafetyPercent = true,
-            gearKeepAbove = true,
-            consumableItemKeepAbove = true,
-            tradeGoodItemKeepAbove = true,
-            recipeKeepAbove = true,
-            goldPerHour = true,
-            ahTripMinutes = true,
-            ahPostSeconds = true,
-            ahSellThroughPercent = true,
-            ahItemsPerTrip = true,
-        }
-        JustJunk.ConfigModule.RegisterSettingListener("BagMarkers", function(module, key)
-            if module ~= "merchant" and not (module == nil and key == "enabled") then return end
-            if SKIP_MARKER_REFRESH[key] then return end
+    -- Sliders fire rapidly while dragged, so they do not repaint at once; their
+    -- effect shows on the next bag update. Any other merchant setting repaints
+    -- immediately.
+    local SKIP_MARKER_REFRESH = {
+        cleanupValuePercent = true,
+        gearSafetyPercent = true,
+        gearKeepAbove = true,
+        consumableItemKeepAbove = true,
+        tradeGoodItemKeepAbove = true,
+        recipeKeepAbove = true,
+        goldPerHour = true,
+        ahTripMinutes = true,
+        ahPostSeconds = true,
+        ahSellThroughPercent = true,
+        ahItemsPerTrip = true,
+    }
+    JustJunk.ConfigModule.RegisterSettingListener(function(module, key)
+        if module ~= "merchant" and not (module == nil and key == "enabled") then return end
+        if SKIP_MARKER_REFRESH[key] then return end
 
-            RefreshMarkerSettings()
-            if markersEnabled then
-                JustJunk.BagMarkers.UpdateAll()
-            else
-                JustJunk.BagMarkers.HideAll()
-            end
-        end)
-    end
+        RefreshMarkerSettings()
+        if markersEnabled then
+            JustJunk.BagMarkers.UpdateAll()
+        else
+            JustJunk.BagMarkers.HideAll()
+        end
+    end)
 
     frame:RegisterEvent("MERCHANT_SHOW")
     frame:RegisterEvent("MERCHANT_CLOSED")

@@ -98,17 +98,6 @@ local function BuildSessionSlotList()
 	return slots
 end
 
-local function NewSessionReport()
-	return { soldCount = 0, totalValue = 0, staleValueCount = 0, qualities = {}, sources = {} }
-end
-
-local function EnsureSessionReport()
-	if not sessionReport then
-		sessionReport = NewSessionReport()
-	end
-	return sessionReport
-end
-
 local function GetOverrideMode(itemID)
 	if not itemID then return nil end
 
@@ -269,21 +258,12 @@ function JustJunk.ItemEngine.GetStaleAuctionValue(priceSource, itemData)
 end
 
 local function AddSaleToReport(itemData, priceSource)
-	if not itemData then return end
-
-	local report = EnsureSessionReport()
-	local stackCount = itemData.stackCount or 1
+	local stackCount = itemData.stackCount
 	if JustJunk.ItemEngine.GetStaleAuctionValue(priceSource, itemData) then
-		report.staleValueCount = report.staleValueCount + stackCount
+		sessionReport.staleValueCount = sessionReport.staleValueCount + stackCount
 	end
-	local value = (itemData.vendorPrice or 0) * stackCount
-	local quality = itemData.quality or 0
-	local sourceKey = priceSource or "unknown"
-
-	report.soldCount = report.soldCount + stackCount
-	report.totalValue = report.totalValue + value
-	report.qualities[quality] = (report.qualities[quality] or 0) + stackCount
-	report.sources[sourceKey] = (report.sources[sourceKey] or 0) + stackCount
+	sessionReport.soldCount = sessionReport.soldCount + stackCount
+	sessionReport.totalValue = sessionReport.totalValue + itemData.vendorPrice * stackCount
 end
 
 local function IsKnownSpell(spellID)
@@ -1316,9 +1296,9 @@ end
 -- a piece well below what you wear is not an upgrade. Effects, best-in-slot,
 -- profession tools and data still loading stay kept.
 local SCORER_FALLBACK_REASONS = {
-	["off-role primary stats not evaluated"] = true,
 	["no hand free for this off-hand item"] = true,
-	-- The same case as an older JustQuest scorer worded it.
+	-- Only from older scorers: JustGear before 1.1.0, and JustQuest's wording of the off-hand case.
+	["off-role primary stats not evaluated"] = true,
 	["off-hand requires a different main hand"] = true,
 }
 
@@ -1570,7 +1550,7 @@ local CATEGORY_RULES = {
 		disabledReason = "gear selling disabled",
 		qualityKey = "maxGearQuality",
 		thresholdKey = "gearKeepAbove",
-		preChecks = {CheckItemLevel},
+		check = CheckItemLevel,
 	},
 	consumable = {
 		enableKey = "enableConsumables",
@@ -1591,7 +1571,7 @@ local CATEGORY_RULES = {
 		disabledReason = "recipe selling disabled",
 		qualityKey = "maxRecipeQuality",
 		thresholdKey = "recipeKeepAbove",
-		preChecks = {CheckRecipeKnown},
+		check = CheckRecipeKnown,
 	},
 }
 
@@ -1606,12 +1586,10 @@ local function EvaluateCategory(itemData, rule)
 	-- A sale is explained by the check that decided it ("not an upgrade", "recipe
 	-- already known"), else by the auction-value check, not by a generic pass.
 	local decidingReason
-	if rule.preChecks then
-		for _, check in ipairs(rule.preChecks) do
-			local passed, reason = check(itemData)
-			if not passed then return false, reason end
-			decidingReason = decidingReason or reason
-		end
+	if rule.check then
+		local passed
+		passed, decidingReason = rule.check(itemData)
+		if not passed then return false, decidingReason end
 	end
 
 	local keepAbove = GetMerchantSetting(rule.thresholdKey, 0)
@@ -2013,10 +1991,6 @@ function JustJunk.ItemEngine.SellNextItem()
 
 	local hasLockedItems = false
 
-	if not sessionSlots then
-		sessionSlots = BuildSessionSlotList()
-	end
-
 	while not sellSessionAborted and sessionScanIndex <= #sessionSlots do
 		local slotData = sessionSlots[sessionScanIndex]
 		local soldOrRetried, encounteredLocked = ProcessSellSessionSlot(slotData.bag, slotData.slot)
@@ -2048,7 +2022,7 @@ function JustJunk.ItemEngine.ResetSellSession()
 	sellSessionAborted = false
 	sessionSlots = BuildSessionSlotList()
 	sessionScanIndex = 1
-	sessionReport = NewSessionReport()
+	sessionReport = { soldCount = 0, totalValue = 0, staleValueCount = 0 }
 end
 
 function JustJunk.ItemEngine.GetSellSessionReport()
@@ -2115,11 +2089,8 @@ function JustJunk.ItemEngine.SellGreyJunkNatively()
 		soldThisSession[key] = true
 	end
 
-	local report = EnsureSessionReport()
-	report.soldCount = report.soldCount + count
-	report.totalValue = report.totalValue + value
-	report.qualities[0] = (report.qualities[0] or 0) + count
-	report.sources["junk"] = (report.sources["junk"] or 0) + count
+	sessionReport.soldCount = sessionReport.soldCount + count
+	sessionReport.totalValue = sessionReport.totalValue + value
 
 	JustJunk.Utils.Debug("Item", string.format("Native sell-all junk: %d item(s) for %s",
 		count, JustJunk.Utils.FormatMoney(value)))

@@ -241,12 +241,6 @@ local function DaysSince(stamp)
 	return (now - stamp) / SECONDS_PER_DAY
 end
 
--- A reading at an unknown time is not a recent one.
-local function IsRecent(stamp)
-	local age = DaysSince(stamp)
-	return age ~= nil and age <= OLD_PRICE_DAYS
-end
-
 -- Weapons and armor that can be worn, by the game's instant item data. An item whose
 -- kind it cannot tell is not gear.
 local function IsGear(itemLink)
@@ -355,22 +349,16 @@ local function GetOneForAllPrice(itemLink)
 	return price, nil, failed
 end
 
--- When the scan of this auction house was made (epoch seconds), or nil.
-local function GetOneForAllScanTime()
-	local scan = OneForAllScan()
-	local stamp = scan and rawget(scan, "t")
-	if type(stamp) == "number" then return stamp end
-	return nil
-end
-
 -- Days since the scan: OneForAll stamps the whole scan, not each price.
 local function GetOneForAllAge()
-	return DaysSince(GetOneForAllScanTime())
+	local scan = OneForAllScan()
+	return DaysSince(scan and rawget(scan, "t"))
 end
 
--- Its scan keeps gear only, so it says nothing about any other kind of item.
+-- Its scan keeps gear only, so it says nothing about any other kind of item. A scan at
+-- an unknown time is not a recent one.
 local function IsOneForAllScanRecent(itemLink)
-	return IsGear(itemLink) and IsRecent(GetOneForAllScanTime())
+	return IsGear(itemLink) and (GetOneForAllAge() or math.huge) <= OLD_PRICE_DAYS
 end
 
 -- Mastercraft keeps one price book per server and faction. On WoW Forever a server
@@ -382,24 +370,16 @@ local MASTERCRAFT_SERVER_TYPES = { [""] = "normal", pve = "normal", normal = "no
 	["roleplay pvp"] = "roleplay-pvp", hc = "hardcore", hardcore = "hardcore" }
 local MASTERCRAFT_SERVER_REGIONS = { EU = "eu", US = "us", NA = "us", KR = "kr", TW = "tw", CN = "cn" }
 
-local mastercraftServers = {}
-
 local function MastercraftServerOf(realm)
-	local known = mastercraftServers[realm]
-	if known then return known end
 	local init = 1
 	while true do
 		local start, _, region, word, rest = realm:find("%f[%a](%a%a)%d*%s+(%a+)%s+%d+%s*(.-)%s*$", init)
-		if not start then
-			mastercraftServers[realm] = realm
-			return realm
-		end
+		if not start then return realm end
 		local regionKey = MASTERCRAFT_SERVER_REGIONS[region:upper()]
 		if regionKey and word:lower() == "realm" then
 			local ruleset = rest:lower():gsub("%s+", " ")
 			ruleset = MASTERCRAFT_SERVER_TYPES[ruleset] or (ruleset:gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", ""))
-			mastercraftServers[realm] = regionKey .. "-" .. ruleset
-			return mastercraftServers[realm]
+			return regionKey .. "-" .. ruleset
 		end
 		init = start + 1
 	end
@@ -798,8 +778,7 @@ function JustJunk.MarketEngine.HasSourceFor(itemLink)
 end
 
 function JustJunk.MarketEngine.GetPrice(itemLink, preferredSource)
-	if not itemLink then return 0, "no_link" end
-	if type(itemLink) ~= "string" then return 0, "no_item_id" end
+	if type(itemLink) ~= "string" then return 0, "no_link" end
 
 	local cached, source = GetFromCache(itemLink)
 	if cached then return cached, source end
@@ -876,7 +855,7 @@ end
 --             a price, and no reading of the last OLD_PRICE_DAYS days would have
 --             priced the item
 --   nil       no price source is installed, or none that prices this kind of item;
---             one has yet to read its prices; or a recent reading would have priced
+--             one has yet to read its prices or failed to answer; or a recent reading would have priced
 --             the item and it simply was not listed (nothing the player could update),
 --             on WoW Forever also when Oribos Exchange still has an old price for it
 -- A source that cannot report an age counts as fresh: no guessing. Whether an
@@ -902,20 +881,10 @@ function JustJunk.MarketEngine.GetValueState(itemLink, preferredSource)
 	if source == "failed" then return nil, "a price source failed to answer" end
 	if source ~= "no_data" then return nil, "no item to price" end
 	if HasRecentReading(itemLink) then return nil, "no price after a recent scan" end
-	local installed, couldPrice, pending = false, false, false
+	if JustJunk.MarketEngine.HasSourceFor(itemLink) then return "missing", "no installed price source has a price" end
 	for _, config in ipairs(SOURCES) do
-		if IsAvailable(config) then
-			installed = true
-			if IsSourcePending(config) then
-				pending = true
-			elseif not config.gearOnly or IsGear(itemLink) then
-				couldPrice = true
-			end
-		end
+		if IsAvailable(config) then return nil, "no installed price source prices this kind of item" end
 	end
-	if pending then return nil, "a price source has not read its prices yet" end
-	if couldPrice then return "missing", "no installed price source has a price" end
-	if installed then return nil, "no installed price source prices this kind of item" end
 	return nil, "no price source installed"
 end
 
@@ -924,7 +893,6 @@ function JustJunk.MarketEngine.ClearCache()
 	probes = {}
 end
 
-JustJunk.MarketEngine.GetOneForAllScanTime = GetOneForAllScanTime
 JustJunk.MarketEngine.OLD_PRICE_DAYS = OLD_PRICE_DAYS
 
 ----------------------------------------------------------------------

@@ -283,7 +283,8 @@ end
 -- WoW Forever has no warband bank.
 function JustJunk.BankEngine.PullButtonTooltip(tooltip)
 	tooltip:SetText("Pull Junk")
-	local bank = JustJunk.IS_FOREVER and "your bank" or "your bank and warband bank"
+	local bank = "your bank and warband bank"
+	if JustJunk.IS_FOREVER or JustJunk.ConfigModule.Get(nil, "bankPullWarband") == false then bank = "your bank" end
 	tooltip:AddLine("Move sell-worthy junk from " .. bank .. " into your bags.", 1, 1, 1, true)
 	tooltip:AddLine("Drag to move.", 0x80 / 255, 0x80 / 255, 0x80 / 255)
 end
@@ -393,13 +394,11 @@ function JustJunk.BankEngine.Initialize()
 		UpdateButtonVisibility()
 	end)
 
-	if JustJunk.ConfigModule.RegisterSettingListener then
-		JustJunk.ConfigModule.RegisterSettingListener("BankEngine", function(module, key)
-			if not module and (key == "showBankButton" or key == "enabled") then
-				UpdateButtonVisibility()
-			end
-		end)
-	end
+	JustJunk.ConfigModule.RegisterSettingListener(function(module, key)
+		if not module and (key == "showBankButton" or key == "enabled") then
+			UpdateButtonVisibility()
+		end
+	end)
 
 	JustJunk.Utils.Debug("Bank", "Bank engine initialized")
 end

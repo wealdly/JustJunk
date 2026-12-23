@@ -22,10 +22,14 @@
 - `/jj inspect pricing` uses your Preferred Pricing Source, as the selling rules do.
 - Turning JustJunk off and on again after a buyback no longer leaves the next merchant visit without automatic selling.
 - If another addon hides the cleanup confirmation, `/jj cleanup` and Make Room keep working.
+- Make Room's Destroy button still works after you hide the interface and show it again with the question open. Before, clicking it did nothing.
+- `/jj inspect pricing` says so when it can't tell which item you mean, instead of reporting an item without a price.
 - Closing the bank while junk is being pulled now tells you how many items were pulled.
 
 ### Settings
 
 - Switching, copying or resetting a profile takes effect at once: keep and sell lists, bag coins, the minimap button and debug mode follow the new profile, and a sale in progress stops if the new profile has selling off.
 - Bag coins disappear when JustJunk is turned off.
+- **Include Warband Bank** can be changed while the Pull Junk button is hidden; it also applies to the minimap button and `/jj bank`.
+- Several option descriptions now say what JustJunk really does, such as when JustGear's verdict on your gear replaces the item-level margin.
 - **Show Advanced Settings** now sits above the tabs, apart from the settings it reveals.

@@ -9,7 +9,7 @@ _G.JustJunk = JustJunk
 -- State Management
 ----------------------------------------------------------------------
 
-local moduleList = {"MarketEngine", "ItemEngine", "BagMarkers", "ItemControls", "SortEngine", "BankEngine"}
+local moduleList = {"MarketEngine", "ItemEngine", "BagMarkers", "ItemControls", "BankEngine"}
 local eventFrame = CreateFrame("FRAME")
 local eventsRegistered = false
 local sellingActive = false
@@ -124,9 +124,14 @@ end
 -- avoid a flood disconnect. Grey junk bypasses this via the native bulk sale.
 local SELL_THROTTLE = 0.15
 
--- Forward declarations for merchant handlers used before definition
-local OnMerchantShow
-local OnMerchantClosed
+-- Hiding the interface fires a dialog's OnHide too. A dialog that is still shown comes back
+-- with the interface, so its confirmation must stay valid.
+local function ForgetHiddenLootConfirmation(self, pending)
+	if not self:IsShown() and pending and pending == pendingLootReplacement and pending.phase == "confirm_destroy" then
+		JustJunk.Utils.Debug("Core", "Make Room confirmation hidden before a deletion was confirmed")
+		pendingLootReplacement = nil
+	end
+end
 
 if StaticPopupDialogs then
 	StaticPopupDialogs[REPLACE_LOOT_POPUP] = {
@@ -159,12 +164,7 @@ if StaticPopupDialogs then
 				CancelPendingLootReplacement()
 			end
 		end,
-		OnHide = function()
-			if pendingLootReplacement and pendingLootReplacement.phase == "confirm_destroy" then
-				JustJunk.Utils.Debug("Core", "Make Room confirmation hidden before a deletion was confirmed")
-				pendingLootReplacement = nil
-			end
-		end,
+		OnHide = ForgetHiddenLootConfirmation,
 		showAlert = true,
 		timeout = 0,
 		whileDead = false,
@@ -198,7 +198,6 @@ if StaticPopupDialogs then
 			if pendingCleanup == pending then CancelCleanup() end
 		end,
 		OnHide = function(self, pending)
-			-- Still shown means only the interface was hidden: the dialog comes back with it.
 			if not self:IsShown() and pending and pending == pendingCleanup and pending.phase == "confirm_destroy" then
 				pendingCleanup = nil
 			end
@@ -229,10 +228,7 @@ if StaticPopupDialogs then
 		OnCancel = function(self, pending)
 			if pending == pendingLootReplacement then CancelPendingLootReplacement() end
 		end,
-		OnHide = function()
-			if pendingLootReplacement and pendingLootReplacement.noLoot
-				and pendingLootReplacement.phase == "confirm_destroy" then pendingLootReplacement = nil end
-		end,
+		OnHide = ForgetHiddenLootConfirmation,
 		showAlert = true, timeout = 0, whileDead = false, hideOnEscape = true, preferredIndex = 3,
 	}
 end
@@ -320,18 +316,12 @@ local function SellItems()
 	end
 	
 	if JustJunk.ItemEngine.SellNextItem() then
-		if MerchantFrame and MerchantFrame:IsShown() then
-			JustJunk.Utils.ScheduleOnce('sell_items', SELL_THROTTLE, SellItems)
-		else
-			sellingActive = false
-		end
+		JustJunk.Utils.ScheduleOnce('sell_items', SELL_THROTTLE, SellItems)
 	else
 		sellingActive = false
 		PrintSaleSummary()
 		-- Quick tidy once the sell pass is done, to compact the emptied slots.
-		if JustJunk.SortEngine and JustJunk.SortEngine.SortAfterSale then
-			JustJunk.SortEngine.SortAfterSale()
-		end
+		JustJunk.SortEngine.SortAfterSale()
 		JustJunk.Utils.Debug("Core", "Item selling completed")
 	end
 end
@@ -352,7 +342,7 @@ local function OnConfigChanged(module, key, value)
 	end
 end
 
-OnMerchantShow = function()
+local function OnMerchantShow()
 	if not GetConfig("enabled") or not JustJunk.ConfigModule.Get("merchant", "enabled") then
 		return
 	end
@@ -360,7 +350,7 @@ OnMerchantShow = function()
 	-- Repair the instant the merchant opens, before the sell delay and the
 	-- frame/junk re-checks below. A transient merchant (e.g. some delve vendors)
 	-- can close or fail those re-checks before the delayed sell pass runs;
-	-- repair must not be lost with it. Cheap to call twice - it no-ops at 0 cost.
+	-- repair must not be lost with it.
 	HandleAutoRepair()
 
 	if merchantSalePaused then return end
@@ -407,7 +397,7 @@ OnMerchantShow = function()
 	end)
 end
 
-OnMerchantClosed = function()
+local function OnMerchantClosed()
 	sellingActive = false
 	merchantSalePaused = false
 	PrintSaleSummary()
@@ -770,7 +760,9 @@ initFrame:SetScript("OnEvent", function(self, event, loadedAddonName)
 	if loadedAddonName == addonName then
 		-- Initialize config module first
 		JustJunk.ConfigModule.Initialize()
-		JustJunk.ConfigModule.RegisterSettingListener("Core", OnConfigChanged)
+		-- Before the modules: listeners run in this order, and the price cache must be
+		-- cleared before the bag markers repaint.
+		JustJunk.ConfigModule.RegisterSettingListener(OnConfigChanged)
 		JustJunk.Utils.Debug("Core", "Config modules ready")
 		
 		-- Initialize other modules

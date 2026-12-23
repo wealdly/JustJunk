@@ -143,7 +143,6 @@ local UPDATE_VALUES_TEXT = "update AH values"
 local GREY_SALE = {
 	["grey item, safe to sell"] = true,
 	["grey junk"] = true,
-	["grey fallback (uncached item info)"] = true,
 }
 
 local function IsSecret(value)
@@ -169,7 +168,7 @@ local function AuctionGain(reason)
 	local gold = profit and tonumber(profit:match("(%d+)g"))
 	local silver = profit and tonumber(profit:match("(%d+)s"))
 	local copper = profit and tonumber(profit:match("(%d+)c"))
-	local coin = JustJunk.TooltipStyle.Coins()
+	local coin = TooltipStyle.Coins()
 	local amount
 	if gold and gold >= 100 then
 		amount = gold .. coin.g

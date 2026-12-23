@@ -71,13 +71,8 @@ function JustJunk.ConfigModule.Get(module, key)
 	return ReadProfileValue(defaultProfile, module, key)
 end
 
-function JustJunk.ConfigModule.GetAll(module)
-	if not database or not database.profile then return {} end
-	return database.profile[module] or {}
-end
-
 local function NotifyListeners(module, key, value, oldValue)
-	for _, callback in pairs(settingListeners) do
+	for _, callback in ipairs(settingListeners) do
 		JustJunk.Utils.SafeCall(callback, module, key, value, oldValue)
 	end
 end
@@ -106,18 +101,9 @@ function JustJunk.ConfigModule.Set(module, key, value)
 	if oldValue ~= value then NotifyListeners(module, key, value, oldValue) end
 end
 
-function JustJunk.ConfigModule.RegisterSettingListener(listenerKey, callback)
-	if not listenerKey or type(callback) ~= "function" then
-		return false
-	end
-
-	settingListeners[listenerKey] = callback
-	return true
-end
-
-function JustJunk.ConfigModule.UnregisterSettingListener(listenerKey)
-	if not listenerKey then return end
-	settingListeners[listenerKey] = nil
+-- Listeners run in the order they registered.
+function JustJunk.ConfigModule.RegisterSettingListener(callback)
+	settingListeners[#settingListeners + 1] = callback
 end
 
 function JustJunk.ConfigModule.IsDebugMode()
@@ -289,10 +275,6 @@ end
 local function ParseQueryAsItemLink(query)
 	if not query or query == "" then return nil end
 
-	if query:find("|Hitem:") then
-		return query
-	end
-
 	local itemID = tonumber(query)
 	if itemID then
 		local itemLink = C_Item.GetItemLinkByID(itemID)
@@ -300,7 +282,8 @@ local function ParseQueryAsItemLink(query)
 		return "item:" .. itemID
 	end
 
-	return query
+	if query:find("item:%d") then return query end
+	return nil
 end
 
 local function ParseQueryAsItemID(query)
@@ -336,9 +319,8 @@ local function SetManualOverride(mode, query)
 		return false
 	end
 
-	local merchantConfig = JustJunk.ConfigModule.GetAll("merchant")
-	local keepItems = CloneBoolMap(merchantConfig.forceKeepItems)
-	local sellItems = CloneBoolMap(merchantConfig.forceSellItems)
+	local keepItems = CloneBoolMap(JustJunk.ConfigModule.Get("merchant", "forceKeepItems"))
+	local sellItems = CloneBoolMap(JustJunk.ConfigModule.Get("merchant", "forceSellItems"))
 
 	if mode == "keep" then
 		keepItems[itemID] = true
@@ -363,9 +345,8 @@ end
 JustJunk.ConfigModule.SetItemOverride = SetManualOverride
 
 local function ShowOverrides()
-	local merchantConfig = JustJunk.ConfigModule.GetAll("merchant")
-	local keepCount = JustJunk.Utils.CountKeys(merchantConfig.forceKeepItems)
-	local sellCount = JustJunk.Utils.CountKeys(merchantConfig.forceSellItems)
+	local keepCount = JustJunk.Utils.CountKeys(JustJunk.ConfigModule.Get("merchant", "forceKeepItems"))
+	local sellCount = JustJunk.Utils.CountKeys(JustJunk.ConfigModule.Get("merchant", "forceSellItems"))
 
 	PrintSlash("Manual Overrides")
 	print("  Keep list: " .. keepCount .. " item(s)")

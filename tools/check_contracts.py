@@ -75,7 +75,6 @@ ROWS = [
     ("GearScoring.EvaluateItem", "JustGear", SCORING, r"function NAME\("),
     ("result.status", "JustGear", SCORING, r'NAME = .*"upgrade" or "not_upgrade"'),
     ("isUpgrade result.noOpinion result.requirementsNotMet", "JustGear", SCORING, r"\bNAME = "),
-    ("off-role-reason", "JustGear", SCORING, r'\("off-role primary stats not evaluated"\)'),
     ("no-hand-free-reason", "JustGear", SCORING, r'\("no hand free for this off-hand item"\)'),
     ("JustGear.GearScoringChanged", "JustGear", "Services/*.lua", r'TriggerEvent\("NAME"'),
     ("JustGear.Core.GetModule", "JustGear", "Core/Core.lua", r"function NAME\("),

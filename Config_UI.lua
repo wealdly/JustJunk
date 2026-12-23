@@ -99,7 +99,7 @@ local function CreateGearOptions(config)
 	args.gearSafetyPercent = Bind("merchant", "gearSafetyPercent", {
 		type = "range",
 		name = "Gear Safety Margin (%)",
-		desc = "Keep gear within this percent of the item level you have equipped in that slot (or your average item level when the slot is empty).",
+		desc = "Keep gear within this percent of the item level you have equipped in that slot (or your average item level when the slot is empty). When JustGear scores your gear, its verdict decides instead; this applies only when it has none.",
 		min = 0, max = 30, step = 1,
 		order = 4,
 		hidden = JustJunk.IS_FOREVER,
@@ -107,7 +107,7 @@ local function CreateGearOptions(config)
 	args.usePawnUpgradeCheck = Bind("merchant", "usePawnUpgradeCheck", {
 		type = "toggle",
 		name = "Sell Non-upgrades (Pawn)",
-		desc = "When Pawn is installed with an active scale, also sell gear inside the item-level safety margin that Pawn says is not an upgrade for anything you have equipped, even at a higher item level. Gear worth more than your keep-above threshold on the auction house is still protected. Off by default. Has no effect without Pawn. (Armor of a type your class can't use is sold regardless of this setting.)",
+		desc = "When Pawn is installed with an active scale, also sell gear inside the item-level safety margin that Pawn says is not an upgrade for anything you have equipped, even at a higher item level. Gear worth more than your keep-above threshold on the auction house is still protected. Off by default. Has no effect without Pawn. When JustGear scores your gear, its verdict decides instead; this applies only when it has none. (Armor of a type your class can't use is sold regardless of this setting.)",
 		width = "full",
 		order = 5,
 		hidden = JustJunk.IS_FOREVER,
@@ -117,7 +117,8 @@ local function CreateGearOptions(config)
 		type = "description",
 		name = "Gear uses the shared class/role stat score, not item level. Set your role in the gear advisor. "
 			.. "Any positive gain is kept, even below the advisor's prompt threshold. "
-			.. "Without a scoring provider, or for unknown stats/effects, non-grey gear is kept. "
+			.. "Without a scoring provider, or for unknown stats/effects, non-grey gear your class can use is kept, "
+			.. "except armor you can't wear yet when no provider is loaded. "
 			.. "Confirmed non-upgrades still pass auction, alt, trade-window and manual-keep protections.",
 		order = 4,
 		hidden = not JustJunk.IS_FOREVER,
@@ -125,7 +126,9 @@ local function CreateGearOptions(config)
 	args.keepGreensForDisenchanting = Bind("merchant", "keepGreensForDisenchanting", {
 		type = "toggle",
 		name = "Keep Greens for Disenchanting",
-		desc = "If you are an enchanter, keep disenchantable green, blue and epic armor and weapons (soulbound included) instead of selling them. The tooltip shows when disenchanting one can still raise your Enchanting skill; otherwise it is kept for its materials. Shirts, tabards and enchanter-made wands don't disenchant and are judged normally. On by default.",
+		desc = "If you are an enchanter, keep disenchantable green, blue and epic armor and weapons (soulbound included) instead of selling them. "
+			.. (JustJunk.IS_FOREVER and "The tooltip shows when disenchanting one can still raise your Enchanting skill; otherwise it is kept for its materials. " or "")
+			.. "Shirts, tabards and enchanter-made wands don't disenchant and are judged normally. On by default.",
 		width = "full",
 		order = 8,
 	})
@@ -302,7 +305,6 @@ function JustJunk.ConfigUI.CreateGeneralOptions()
 						desc = "When you use Pull Junk, also clean the warband (account) bank, not just this character's bank. Gear and containers there are always left alone; only trade goods, consumables, and grey junk are pulled. Turn this off if you keep another character's crafting materials or storage in the warband bank. On by default.",
 						order = 3,
 						hidden = JustJunk.IS_FOREVER, -- WoW Forever has no warband bank
-						disabled = function() return Get(nil, "showBankButton") == false end,
 					}),
 					sellMarkerStyle = {
 						type = "select",
@@ -326,7 +328,7 @@ function JustJunk.ConfigUI.CreateGeneralOptions()
 					},
 					showDecisionTooltips = Bind("merchant", "showDecisionTooltips", {
 						type = "toggle", name = "Item Decision Tooltips", order = 6,
-						desc = "Show whether JustJunk sells a bag item, and why. No line means it keeps the item.",
+						desc = "Show whether JustJunk sells a bag item, and why. No line means it keeps the item; grey junk gets no line.",
 					}),
 				},
 			},

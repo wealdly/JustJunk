@@ -25,7 +25,7 @@ JustJunk.ConfigData.CATEGORY_CONFIGS = {
 		thresholdKey = "gearKeepAbove",
 		desc = IS_FOREVER
 			and "Sell confirmed non-upgrades using the shared class/role scorer. Missing or uncertain scores keep gear."
-			or "Sell low-value gear (protected by item level), and armor of a type your class can't use.",
+			or "Sell low-value gear (upgrades are protected by JustGear's score, or by item level without it), and armor of a type your class can't use.",
 		thresholdDesc = "Keep gear whose AH profit per sale, after the AH cut, vendor price and Auction Logistics costs, is above this.",
 	},
 	{
