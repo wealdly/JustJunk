@@ -7,6 +7,11 @@
 - Your saved Consumables and Trade Goods keep-above values were per stack and can't carry over, so both start again from the new defaults. Gear and Recipes keep yours.
 - Miners keep ore and bars for smelting before they open the Smelting window, and on Retail jewelcrafters keep gems and ore, and scribes keep pigments, inks and herbs, before they open their profession window. Before, only the Smelting window scan kept a miner's copper.
 
+- WoW Forever: every material your professions use is kept from the start. Before, a material a profession borrows from another (leather for Blacksmithing and Engineering, dyes for Tailoring, vials for Alchemy, spices for Cooking) could be sold until you had opened that profession's window.
+- Items bound to your account or warband are now recognized and kept for your other characters, including warbound-until-equipped gear you have not equipped. Before, they were sold like any other item.
+- The backpack's own "exclude from Sell Junk" setting now works; before, only the other bags' did.
+- Two versions of the same item ("of the Wolf" and "of the Owl") no longer share one auction price.
+
 - Low-level consumables no longer pile up. Once you carry a better food, drink, potion or bandage of the same type, one that needs a level 10 or more below yours is sold unless it makes four times your Consumables auction threshold. The item tooltip shows `sell (outgrown)`.
 - Your best food, drink, bandage and potion of each type (health, mana and so on) is always kept, however low its level and however many stacks of it you carry, along with the best one for a later level. The tooltip shows `keep (best you have)`.
 - Buff food counts apart from regular food, and buff food for each stat apart from the others, so you keep your best of each: a low speed or stamina food you keep for its buff is not sold for being lower level than buff food for another stat.

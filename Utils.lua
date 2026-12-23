@@ -36,15 +36,16 @@ JustJunk.ITEM_CLASS = {
 	HOUSING = Enum.ItemClass.Housing or 20
 }
 
--- Bind types
+-- Bind types (Enum.ItemBind)
 JustJunk.BIND_TYPE = {
 	NONE = 0,
 	PICKUP = 1,
 	EQUIP = 2,
 	USE = 3,
 	QUEST = 4,
-	ACCOUNT = 5,
-	WARBAND = 6
+	ACCOUNT = 7,
+	WARBAND = 8,
+	WARBAND_UNTIL_EQUIPPED = 9
 }
 
 -- Inventory slots
@@ -167,6 +168,11 @@ function JustJunk.Utils.GetAllBagIDs()
 end
 
 function JustJunk.Utils.IsBagProtected(bagID)
+	-- The backpack's "exclude from Sell Junk" is a setting of its own, not a bag flag.
+	if bagID == JustJunk.BAG_CONSTANTS.BACKPACK and C_Container and C_Container.GetBackpackSellJunkDisabled then
+		local success, isDisabled = pcall(C_Container.GetBackpackSellJunkDisabled)
+		if not success or isDisabled then return true end
+	end
 	if C_Container and C_Container.GetBagSlotFlag then
 		local success, isProtected = pcall(C_Container.GetBagSlotFlag, bagID, JustJunk.BAG_CONSTANTS.EXCLUDE_JUNK_SELL_FLAG)
 		return success and isProtected

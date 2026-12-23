@@ -101,7 +101,8 @@ JustJunk.ConfigData.defaults = {
 
 			-- Keep crafting materials for your own professions: the reagents of the
 			-- recipes in each profession window, learned or not (read when you
-			-- open it), plus the material types that profession crafts with.
+			-- open it; on WoW Forever also shipped, see ForeverReagents.lua), plus the
+			-- material types that profession crafts with.
 			keepCraftingMaterials = true,
 			-- Leveling mode: of professions whose window has been read, keep only
 			-- materials a recipe (learned or not) can still give skill for.

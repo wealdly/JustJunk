@@ -741,22 +741,16 @@ end
 -- Cache Management
 ----------------------------------------------------------------------
 
--- The full link for gear, whose item level and random bonus change its price, else the item ID.
-local function GetCacheKey(itemLink)
-	if itemLink:match("^|c%x+|Hitem:") then return itemLink end
-	local itemID = JustJunk.Utils.GetItemIDFromLink(itemLink)
-	return itemID and tostring(itemID) or itemLink
-end
-
-local function GetFromCache(cacheKey)
-	local entry = priceCache[cacheKey]
+-- Keyed by the whole link: two versions of one item differ in price.
+local function GetFromCache(itemLink)
+	local entry = priceCache[itemLink]
 	local ttl = entry and entry.price == 0 and NO_PRICE_TTL or CACHE_TTL
 	if entry and (GetTime() - entry.timestamp) < ttl then return entry.price, entry.source end
 	return nil
 end
 
-local function Keep(cacheKey, price, source)
-	priceCache[cacheKey] = { price = price, source = source, timestamp = GetTime() }
+local function Keep(itemLink, price, source)
+	priceCache[itemLink] = { price = price, source = source, timestamp = GetTime() }
 	return price, source
 end
 
@@ -807,8 +801,7 @@ function JustJunk.MarketEngine.GetPrice(itemLink, preferredSource)
 	if not itemLink then return 0, "no_link" end
 	if type(itemLink) ~= "string" then return 0, "no_item_id" end
 
-	local cacheKey = GetCacheKey(itemLink)
-	local cached, source = GetFromCache(cacheKey)
+	local cached, source = GetFromCache(itemLink)
 	if cached then return cached, source end
 
 	-- OneForAll scans each random-bonus variant of a piece of gear, so with no preferred
@@ -834,7 +827,7 @@ function JustJunk.MarketEngine.GetPrice(itemLink, preferredSource)
 				if price > 0 then
 					local age, _, isOld = GetPriceAge(config, itemLink)
 					if not isOld and not (config.filler and pending) then
-						return Keep(cacheKey, price, config.id)
+						return Keep(itemLink, price, config.id)
 					end
 					if not oldSource or (config.filler and age and oldAge and age < oldAge) then
 						oldPrice, oldSource, oldAge = price, config.id, age
@@ -846,7 +839,7 @@ function JustJunk.MarketEngine.GetPrice(itemLink, preferredSource)
 
 	-- An old price is not acted on while a source that may hold a newer one is loading or broken.
 	if oldSource and not pending and not anyFailed then
-		return Keep(cacheKey, oldPrice, oldSource)
+		return Keep(itemLink, oldPrice, oldSource)
 	end
 
 	-- A source that has yet to answer may still have a price, which is not "no price":
@@ -854,7 +847,7 @@ function JustJunk.MarketEngine.GetPrice(itemLink, preferredSource)
 	-- tooltips and bag markers do not ask every source each time; the source's word
 	-- that its prices changed (ClearCache) ends the wait sooner.
 	-- "failed" is the same for a source that broke: it may be the one that had the price.
-	return Keep(cacheKey, 0, pending and "pending" or anyFailed and "failed" or "no_data")
+	return Keep(itemLink, 0, pending and "pending" or anyFailed and "failed" or "no_data")
 end
 
 -- Whether a source that has read its prices made a reading in the last OLD_PRICE_DAYS

@@ -86,12 +86,16 @@ ROWS = [
     ("WOW_PROJECT_CAMELOT", UI, "Blizzard_ProjectConstants/Camelot/*.lua", r"WOW_PROJECT_ID = NAME\b"),
     ("ContainerFrameMixin:UpdateItems", UI, CONTAINER, r"function NAME\("),
     ("ContainerFrame.OpenBag", UI, CONTAINER, r'TriggerEvent\("NAME"'),
+    ("GetBackpackSellJunkDisabled IsBoundToAccountUntilEquip", UI,
+     "Blizzard_APIDocumentationGenerated/*Documentation.lua", r'Name = "NAME",\s+Type = "Function"'),
     ("BankPanel", UI, "Blizzard_UIPanels_Game/Mainline/BankFrame.xml", r'<Frame name="NAME"'),
 ]
 # Enum.<type>: <field>=<value>, the value being the fallback JustJunk uses when the field is gone.
 ENUMS = {
     "BagIndex": "CharacterBankTab_1=6 AccountBankTab_1=15",
     "BagSlotFlags": "ExcludeJunkSell=64",
+    "ItemBind": "None=0 OnAcquire=1 OnEquip=2 OnUse=3 Quest=4 ToWoWAccount=7 ToBnetAccount=8 "
+                "ToBnetAccountUntilEquipped=9",
     "ItemArmorSubclass": "Cloth=1 Leather=2 Mail=3 Plate=4",
     "ItemClass": "Consumable=0 Container=1 Weapon=2 Gem=3 Armor=4 Reagent=5 Tradegoods=7 ItemEnhancement=8 "
                  "Recipe=9 Questitem=12 Key=13 Miscellaneous=15 Battlepet=17 Housing=20",

@@ -411,14 +411,14 @@ local function AddMaterialOptions(args, sellingArgs)
 	sellingArgs.keepCraftingMaterials = Bind("merchant", "keepCraftingMaterials", {
 		type = "toggle",
 		name = "Keep Materials for My Professions",
-		desc = "Keep crafting materials your professions use. Open each profession window once so JustJunk learns the reagents of every recipe it lists, learned or not, since a recipe you can still learn will level the profession too. It also keeps the material types each profession crafts with (cloth for Tailoring and, on WoW Forever, First Aid, raw meat and fish for Cooking, herbs for Alchemy, and so on), which covers professions whose window you have not opened yet. Cooking materials (raw meat and fish) are kept even before you learn it, since every character can, and so is cloth for First Aid on WoW Forever. On by default.",
+		desc = "Keep crafting materials your professions use: the reagents of every recipe, learned or not, since a recipe you can still learn will level the profession too. On WoW Forever JustJunk knows them from the start; on Retail, open each profession window once so it learns them. It also keeps the material types each profession crafts with (cloth for Tailoring and, on WoW Forever, First Aid, raw meat and fish for Cooking, herbs for Alchemy, and so on), which covers professions whose window you have not opened yet. Cooking materials (raw meat and fish) are kept even before you learn it, since every character can, and so is cloth for First Aid on WoW Forever. On by default.",
 		width = "full",
 		order = 2.2,
 	})
 	args.levelingMaterialsOnly = Bind("merchant", "levelingMaterialsOnly", {
 		type = "toggle",
 		name = "Leveling Mode: Only Materials That Give Skill",
-		desc = "Keep only materials a recipe can still give you skill points for, learned or not, judged against your current skill. Recipes that have turned grey stop counting as you level. Needs each profession window opened once; until then, and for Cooking (and First Aid on WoW Forever) before you learn them, the material types are kept as usual. Off by default.",
+		desc = "Keep only materials a recipe can still give you skill points for, learned or not, judged against your current skill. Recipes that have turned grey stop counting as you level. Needs each profession window opened once; until then, and for Cooking (and First Aid on WoW Forever) before you learn them, materials are kept as usual. Off by default.",
 		width = "full",
 		order = 4.5,
 		disabled = function() return Get("merchant", "keepCraftingMaterials") == false end,

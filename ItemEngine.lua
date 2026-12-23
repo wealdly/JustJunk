@@ -300,6 +300,19 @@ end
 -- Item Data Creation
 ----------------------------------------------------------------------
 
+-- Whether the item is bound to the account, so another character can still have it. Warbound
+-- until equipped stops being so once equipped, and may come from the item's bonuses rather than
+-- its bind type, so the client is asked about every item. When it can't say, the bind type counts.
+local function IsAccountBound(itemData)
+	local bindType = itemData.bindType
+	if bindType == JustJunk.BIND_TYPE.ACCOUNT or bindType == JustJunk.BIND_TYPE.WARBAND then return true end
+	local ok, isBound = pcall(function()
+		return C_Item.IsBoundToAccountUntilEquip(JustJunk.Utils.CreateItemLocation(itemData.bag, itemData.slot))
+	end)
+	if ok and type(isBound) == "boolean" then return isBound end
+	return bindType == JustJunk.BIND_TYPE.WARBAND_UNTIL_EQUIPPED
+end
+
 local function CreateItemData(bag, slot, containerInfo, allowWorthless)
 	containerInfo = containerInfo or C_Container.GetContainerItemInfo(bag, slot)
 	if not containerInfo or not containerInfo.hyperlink then return nil end
@@ -638,13 +651,15 @@ local function GetValuationStackCount(itemData)
 	return itemData.stackCount or 1
 end
 
--- Crafting materials for your own professions are kept, from two sources that
--- both always apply:
+-- Crafting materials for your own professions are kept, from sources that all
+-- always apply:
 --   * the reagents of every recipe in your own profession window, learned or
 --     not (a recipe you can still learn will level the profession too), read
 --     each time the window opens and stored per character
 --     (craftReagents[guid][skillLine]); this catches reagents of any type;
---   * the trade-good types the profession crafts with, which covers
+--   * on WoW Forever, the same list as shipped with the addon (ForeverReagents.lua),
+--     for a window never opened or only partly read;
+--   * the trade-good types the profession crafts with, which on Retail covers
 --     professions whose window you have not opened yet. Subclass -> base skill
 --     lines; IDs checked against the Forever item data: Linen 5, Light Leather 6,
 --     Copper Bar 7, Wolf Meat and raw fish 8, Silverleaf 9, Strange Dust 12,
@@ -693,6 +708,8 @@ for _, itemID in ipairs({
 }) do
 	FOREVER_MAGE_SCROLLS[itemID] = true
 end
+
+local RECIPE_REAGENTS = JustJunk.FOREVER_RECIPE_REAGENTS or {}
 
 -- This character's entry in a per-character merchant table keyed by GUID.
 local function GetCharacterEntry(key)
@@ -759,7 +776,8 @@ local function GetCraftingProfession(itemData)
 		if name then return name end
 	end
 	for skillLine, profession in pairs(professions) do
-		local skillUpTo = not skipped[skillLine] and learned[skillLine] and learned[skillLine][itemData.itemID]
+		local skillUpTo = not skipped[skillLine] and ((learned[skillLine] and learned[skillLine][itemData.itemID])
+			or (RECIPE_REAGENTS[skillLine] and RECIPE_REAGENTS[skillLine][itemData.itemID]))
 		if skillUpTo and (not leveling or skillUpTo == true or skillUpTo > profession.rank) then
 			return profession.name
 		end
@@ -1443,11 +1461,8 @@ local function SlotWorthUnits(itemData)
 end
 
 local function CheckAuctionValue(itemData, keepAbove, valuePerSlot)
-	-- BoP, BoA, BoW items, and soulbound items can't be sold on AH
-	if itemData.bindType == JustJunk.BIND_TYPE.PICKUP or
-	   itemData.bindType == JustJunk.BIND_TYPE.ACCOUNT or
-	   itemData.bindType == JustJunk.BIND_TYPE.WARBAND or
-	   itemData.isSoulbound then
+	-- Bound items can't be sold on the auction house (account-bound ones never get here).
+	if itemData.bindType == JustJunk.BIND_TYPE.PICKUP or itemData.isSoulbound then
 		return true, "soulbound item - auction value irrelevant", "bound"
 	end
 
@@ -1694,7 +1709,7 @@ function JustJunk.ItemEngine.EvaluateItemForSelling(itemData)
 	end
 
 	-- Strongly protect BoA/BoW items - other characters may need them.
-	if itemData.bindType == JustJunk.BIND_TYPE.ACCOUNT or itemData.bindType == JustJunk.BIND_TYPE.WARBAND then
+	if IsAccountBound(itemData) then
 		return false, "BoA/BoW item protected - other characters may need it"
 	end
 
@@ -1891,8 +1906,7 @@ local function DecideBagSlot(bag, slot, slotInfo, options)
 	if options.forLoot then
 		if itemData.classID == JustJunk.ITEM_CLASS.QUESTITEM
 			or itemData.bindType == JustJunk.BIND_TYPE.QUEST
-			or itemData.bindType == JustJunk.BIND_TYPE.ACCOUNT
-			or itemData.bindType == JustJunk.BIND_TYPE.WARBAND
+			or IsAccountBound(itemData)
 			or slotInfo.isQuestItem or (questInfo and questInfo.isQuestItem) then
 			return false, "protected item", nil, itemData
 		end

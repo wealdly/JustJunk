@@ -184,6 +184,7 @@ local function NewEnvironment(forever)
 	}
 	env.settings = profile.merchant
 	Load("Utils")
+	Load("ForeverReagents")
 	Load("MarketEngine")
 	Load("ItemEngine")
 	Load("Core")
@@ -376,7 +377,7 @@ tests["quest loot never replaces protected items"] = function()
 		elseif protection == "refund" then slot.refund = true
 		elseif protection == "trade" then slot.tradeTimer = true
 		elseif protection == "set" then e.setItems[1] = 1
-		elseif protection == "account" then item.bindType = 5
+		elseif protection == "account" then item.bindType = e.jj.BIND_TYPE.ACCOUNT
 		elseif protection == "specialty" then e.families[0] = 32 end
 		local link = e.AddLoot(2, 0)
 		assert(not e.jj.ItemEngine.FindLowestValueJunkForLoot(link, 1, true), protection)
@@ -401,7 +402,7 @@ tests["item protections and unusable bag slots prevent destruction"] = function(
 		elseif protection == "refund" then slot.refund = true
 		elseif protection == "trade" then slot.tradeTimer = true
 		elseif protection == "set" then e.setItems[1] = 1; e.settings.forceSellItems[1] = true
-		elseif protection == "account" then item.bindType = 5
+		elseif protection == "account" then item.bindType = e.jj.BIND_TYPE.ACCOUNT
 		elseif protection == "specialty" then e.families[0] = 32 end
 		assert(not e.jj.ItemEngine.FindLowestValueJunkForLoot(link, 1), protection)
 	end
@@ -2313,7 +2314,7 @@ tests["leveling mode keeps only materials that can still give skill"] = function
 	PutMaterial(e, 2, 2, 11) -- learned, already grey
 	PutMaterial(e, 3, 3, 11) -- unlearned, no difficulty yet, grey at 110
 	PutMaterial(e, 4, 4, 11) -- unlearned, grey at 40
-	PutMaterial(e, 5, 2589, 5) -- linen no recipe uses
+	PutMaterial(e, 5, 5, 5) -- a cloth no recipe uses
 	PutMaterial(e, 6, 6291, 8) -- raw fish, Cooking not learned
 	local recipes = {
 		[10] = { info = { learned = true, canSkillUp = true, relativeDifficulty = 1, maxTrivialLevel = 70 }, item = 1 },
@@ -3522,6 +3523,109 @@ tests["a vendor that refuses three items in a row ends the pass"] = function()
 	e.jj.ItemEngine.ResetSellSession()
 	for _ = 1, 20 do if not e.jj.ItemEngine.SellNextItem() then break end end
 	assert(table.concat(tries, ",") == "1,1,2,2,3,3", table.concat(tries, ","))
+end
+
+tests["account-bound items are kept for other characters, warbound ones until they are equipped"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e = NewEnvironment(forever)
+		local _, item = e.Put(0, 1, 1, 10, 1, 1, 20)
+		item.classID = e.jj.ITEM_CLASS.TRADEGOOD
+		local function Decide() return e.jj.ItemEngine.GetBagSlotDecision(0, 1) end
+		-- Enum.ItemBind: 7 ToWoWAccount, 8 ToBnetAccount, 9 ToBnetAccountUntilEquipped; 5 and 6 are unused.
+		for _, bind in ipairs({ 7, 8, 9 }) do
+			item.bindType = bind
+			local sell, reason = Decide()
+			assert(not sell and reason:find("^BoA/BoW item protected"), bind .. ": " .. tostring(reason))
+		end
+		-- Once equipped it is this character's own, like any soulbound item.
+		e.C_Item.IsBoundToAccountUntilEquip = function() return false end
+		e.bags[0][1].bound = true
+		assert(Decide())
+		e.C_Item.IsBoundToAccountUntilEquip = function(location)
+			assert(location.bag == 0 and location.slot == 1)
+			return true
+		end
+		assert(not Decide())
+		e.C_Item.IsBoundToAccountUntilEquip = function() error("changed") end
+		assert(not Decide(), "unknown is kept")
+		e.bags[0][1].bound = nil
+		item.bindType = 2
+		assert(Decide(), "no answer says nothing about an ordinary item")
+		e.C_Item.IsBoundToAccountUntilEquip = function() return true end
+		assert(not Decide(), "warbound by a bonus of the item")
+		e.C_Item.IsBoundToAccountUntilEquip = nil
+		for _, bind in ipairs({ 5, 6 }) do
+			item.bindType = bind
+			assert(Decide(), "no item has bind type " .. bind)
+		end
+	end
+end
+
+tests["the backpack's own exclude from Sell Junk setting protects it"] = function()
+	local e = NewEnvironment()
+	e.Put(0, 1, 1, 10)
+	e.Put(1, 1, 2, 10)
+	local engine = e.jj.ItemEngine
+	local function Sells(bag)
+		engine.ResetSellSession()
+		return engine.ShouldSellBagSlot(bag, 1) == true
+	end
+	assert(Sells(0) and Sells(1), "a client without the setting")
+	e.C_Container.GetBackpackSellJunkDisabled = function() return false end
+	assert(Sells(0) and Sells(1))
+	e.C_Container.GetBackpackSellJunkDisabled = function() return true end
+	assert(not Sells(0) and Sells(1), "only the backpack")
+	local tries = {}
+	e.C_Container.UseContainerItem = function(bag, slot) tries[#tries + 1] = bag e.bags[bag][slot] = nil end
+	engine.ResetSellSession()
+	for _ = 1, 5 do if not engine.SellNextItem() then break end end
+	assert(#tries == 1 and tries[1] == 1, "sold from bag " .. tostring(tries[1]))
+	e.C_Container.GetBackpackSellJunkDisabled = function() error("changed") end
+	assert(not Sells(0), "unknown is kept")
+end
+
+tests["two versions of one item never share a remembered price"] = function()
+	local e = NewEnvironment(true)
+	local market = e.jj.MarketEngine
+	-- Links as the client writes them, with a named color.
+	local wolf = "|cnIQ2:|Hitem:2140::::::::7:1488:::1:12726::::::|h[Carving Knife of the Wolf]|h|r"
+	local owl = "|cnIQ2:|Hitem:2140::::::::9:1490:::1:12720::::::|h[Carving Knife of the Owl]|h|r"
+	e.prices[wolf], e.prices[owl] = 90000, 40
+	assert(market.GetPrice(wolf) == 90000)
+	assert(market.GetPrice(owl) == 40)
+end
+
+tests["the reagents of a profession are kept before its window was read, and beside a partial reading"] = function()
+	local e = NewEnvironment(true)
+	local line, rank = 164, 60
+	e.UnitGUID = function() return "me" end
+	e.GetProfessions = function() return 1 end
+	e.GetProfessionInfo = function() return "Prof", 0, rank, 75, 0, 0, line end
+	-- Light Leather: Blacksmithing and Engineering borrow it, First Aid does not.
+	local _, leather = e.Put(0, 1, 2318, 15, 20, 1, 20)
+	leather.classID = e.jj.ITEM_CLASS.TRADEGOOD
+	e.C_Item.GetItemInfoInstant = function() return 2318, "", "", "", 0, leather.classID, 6 end
+	local function Decide(skill)
+		line = skill
+		e.Fire("SKILL_LINES_CHANGED")
+		return e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+	end
+	e.jj.ItemEngine.Initialize()
+	for _, skill in ipairs({ 164, 202 }) do
+		local sell, reason = Decide(skill)
+		assert(not sell and reason == "crafting material (Prof)", skill .. ": " .. tostring(reason))
+	end
+	assert(Decide(129), "First Aid has no use for it")
+	e.settings.craftReagents = { me = { [164] = { [2840] = true } } }
+	assert(not Decide(164), "a reading with a few recipes only")
+	-- Leveling mode goes by the skill a full reading stored.
+	e.settings.levelingMaterialsOnly = true
+	assert(not Decide(164))
+	e.settings.craftReagents = { me = { [164] = { [2318] = 50 } } }
+	assert(Decide(164), "no recipe gives skill for it any more")
+	e.settings.levelingMaterialsOnly = false
+	e.settings.skipMaterials = { me = { [164] = true } }
+	assert(Decide(164), "turned off for this character")
 end
 
 tests["/jj status tells an addon that is not installed from one JustJunk can no longer read"] = function()
