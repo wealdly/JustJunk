@@ -11,7 +11,7 @@
 -- and internal reasons get no line. Gear that JustGear's line already explains
 -- is left to it. A verdict that rested on a missing or old auction value adds
 -- "update AH values". TooltipStyle.lua sets the look.
--- Engine reasons are written for /jj inspect; only the ones that tell the
+-- Engine reasons are written for /jj debug; only the ones that tell the
 -- player something become a qualifier here.
 ----------------------------------------------------------------------
 
@@ -35,6 +35,9 @@ local REASON_TEXT = {
 	-- keep
 	["non-grey item, unknown market value"] = "unknown value",
 	["AH value loading"] = "AH value loading",
+	["combat helper failed"] = "couldn't check",
+	["decision failed"] = "couldn't check",
+	["price source failed"] = "couldn't check",
 	["no price source, auction value unknown"] = "no price source",
 	["grey selling disabled"] = "junk selling off",
 	["unknown recipe"] = "not learned",
@@ -91,7 +94,6 @@ local ALWAYS_KEPT_TEXT = {
 -- one and dropped in combat, when gear scoring waits.
 local GEAR_TEXT = {
 	["gear your class can never use"] = "can't use",
-	["unpriced gear you can't use"] = "can't use",
 	["armor you can't wear yet"] = "can't use yet",
 	["confirmed Forever gear-score non-upgrade"] = "no upgrade",
 	["confirmed gear-score non-upgrade"] = "no upgrade",
@@ -144,19 +146,6 @@ local GREY_SALE = {
 	["grey fallback (uncached item info)"] = true,
 }
 
--- Nothing for JustJunk to decide: no line at all.
-local NO_LINE = {
-	["empty slot"] = true,
-	["invalid slot"] = true,
-	["protected bag"] = true,
-	["locked slot"] = true,
-	["item info unavailable"] = true,
-	["invalid item data"] = true,
-	["item has no vendor value"] = true,
-	["quest item cannot be sold"] = true,
-	["always kept: no vendor value"] = true,
-}
-
 local function IsSecret(value)
 	return issecretvalue and issecretvalue(value)
 end
@@ -171,7 +160,6 @@ local function MatchPatterns(patterns, reason)
 	return nil
 end
 
--- The short reason (or false for none) and whether it comes from the gear rules.
 -- What auctioning gains over vendoring, after costs: "AH +12 40" with the game's
 -- coin icons, "each" for a stack judged per item. Copper is dropped once there is
 -- silver, and silver from 100g up, to keep the line short.
@@ -197,6 +185,7 @@ local function AuctionGain(reason)
 	return "AH +" .. amount .. (each == " each" and " each" or "")
 end
 
+-- The short reason (or false for none) and whether it comes from the gear rules.
 local function Classify(reason)
 	local text = REASON_TEXT[reason]
 	if text ~= nil then return text, false end
@@ -248,7 +237,7 @@ function JustJunk.ItemControls.AppendDecisionTooltip(tooltip, bag, slot)
 		JustJunk.Utils.Debug("Tooltip", "Decision failed: " .. tostring(shouldSell))
 		return
 	end
-	if IsSecret(reason) or type(reason) ~= "string" or NO_LINE[reason] then return end
+	if IsSecret(reason) or type(reason) ~= "string" then return end
 	local quality = data and data.quality
 	if shouldSell and (GREY_SALE[reason] or (not IsSecret(quality) and quality == 0)) then return end
 	local text, gear = Classify(reason)

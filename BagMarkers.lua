@@ -1,6 +1,5 @@
 ----------------------------------------------------------------------
 -- BagMarkers.lua - Bag icon markers for sell candidates
--- Author: wealdly | Version: 1.0.0
 ----------------------------------------------------------------------
 
 local addonName, JustJunk = ...
@@ -26,22 +25,9 @@ local function GetState(button)
 end
 
 local function RefreshMarkerSettings()
-    if not JustJunk.ConfigModule then
-        markersEnabled = true
-        markerStyle = "coin"
-        return
-    end
-
-    local style = JustJunk.ConfigModule.Get("merchant", "sellMarkerStyle")
-    local merchantEnabled = JustJunk.ConfigModule.Get("merchant", "enabled")
-
-    if style == "off" then
-        markersEnabled = false
-        markerStyle = "coin"
-        return
-    end
-
-    markersEnabled = merchantEnabled ~= false
+    local get = JustJunk.ConfigModule.Get
+    local style = get("merchant", "sellMarkerStyle")
+    markersEnabled = style ~= "off" and get("merchant", "enabled") ~= false and get(nil, "enabled") ~= false
     markerStyle = (style == "coinGlow" or style == "coinDim") and style or "coin"
 end
 
@@ -90,19 +76,9 @@ local function IterateFrames(namePrefix, callback)
 end
 
 local function ForEachContainerButton(containerFrame, callback)
-    if not containerFrame or not callback then return end
-
-    if containerFrame.EnumerateValidItems then
-        for _, button in containerFrame:EnumerateValidItems() do
-            callback(button)
-        end
-    elseif containerFrame.Items then
-        for _, button in pairs(containerFrame.Items) do
-            callback(button)
-        end
-    elseif containerFrame.GetName then
-        local prefix = containerFrame:GetName() .. "Item"
-        IterateFrames(prefix, callback)
+    if not containerFrame.EnumerateValidItems then return end
+    for _, button in containerFrame:EnumerateValidItems() do
+        callback(button)
     end
 end
 
@@ -122,44 +98,26 @@ local function ResetButton(button, state)
     end
 end
 
-local function ResolveBagAndSlot(parentFrame, button)
-    if not button then return nil, nil end
-
-    -- Modern item buttons know their own bag and slot (authoritative; correct
-    -- for combined bags, where every button shares the same parent frame).
-    if button.GetSlotAndBagID then
-        local slot, bag = button:GetSlotAndBagID()
-        if bag and slot then return bag, slot end
-    end
-
-    local slot = button.GetID and button:GetID() or button.slotID or button.slotIndex
-    local bag = button.bagID or (button.GetBagID and button:GetBagID())
-
-    -- Legacy single-bag frames: the button belongs to the parent frame's bag.
-    if not bag and parentFrame then
-        if parentFrame.GetBagID then
-            bag = parentFrame:GetBagID()
-        elseif parentFrame.GetID then
-            bag = parentFrame:GetID()
-        end
-    end
-
+-- Combined bags share one parent frame, so only the button itself knows its bag.
+local function ResolveBagAndSlot(button)
+    if not button.GetSlotAndBagID then return nil, nil end
+    local slot, bag = button:GetSlotAndBagID()
     return bag, slot
 end
 
-local function ShouldSellFromButton(parentFrame, button)
+local function ShouldSellFromButton(button)
     if not JustJunk.ItemEngine or not JustJunk.ItemEngine.ShouldSellBagSlot then
         return false
     end
 
-    local bag, slot = ResolveBagAndSlot(parentFrame, button)
+    local bag, slot = ResolveBagAndSlot(button)
     if not bag or not slot then return false end
 
     return JustJunk.ItemEngine.ShouldSellBagSlot(bag, slot)
 end
 
-function JustJunk.BagMarkers.UpdateButton(parentFrame, button)
-    if not button then return end
+function JustJunk.BagMarkers.UpdateButton(button)
+    if not button or (not markersEnabled and not buttonState[button]) then return end
 
     local state = EnsureOverlays(button)
     local icon, glow, dim = state.icon, state.glow, state.dim
@@ -169,7 +127,7 @@ function JustJunk.BagMarkers.UpdateButton(parentFrame, button)
         return
     end
 
-    local shouldSell = ShouldSellFromButton(parentFrame, button)
+    local shouldSell = ShouldSellFromButton(button)
 
     icon:SetShown(shouldSell)
     local showGlow = shouldSell and markerStyle == "coinGlow"
@@ -188,9 +146,7 @@ end
 function JustJunk.BagMarkers.UpdateContainer(containerFrame)
     if not containerFrame then return end
 
-    ForEachContainerButton(containerFrame, function(button)
-        JustJunk.BagMarkers.UpdateButton(containerFrame, button)
-    end)
+    ForEachContainerButton(containerFrame, JustJunk.BagMarkers.UpdateButton)
 end
 
 function JustJunk.BagMarkers.UpdateAll()
@@ -224,12 +180,12 @@ function JustJunk.BagMarkers.GetDebugSnapshot()
             if not button or not button.IsShown or not button:IsShown() then return end
             snapshot.visibleButtons = snapshot.visibleButtons + 1
 
-            local bag, slot = ResolveBagAndSlot(containerFrame, button)
+            local bag, slot = ResolveBagAndSlot(button)
             if bag and slot then
                 snapshot.resolvedButtons = snapshot.resolvedButtons + 1
             end
 
-            if ShouldSellFromButton(containerFrame, button) then
+            if ShouldSellFromButton(button) then
                 snapshot.shouldSellButtons = snapshot.shouldSellButtons + 1
             end
         end
@@ -284,11 +240,11 @@ function JustJunk.BagMarkers.Initialize()
     InstallHooks()
 
     if JustJunk.ConfigModule and JustJunk.ConfigModule.RegisterSettingListener then
-        -- Every merchant setting except these affects which items are sell
-        -- candidates, so repaint markers immediately when one changes. The skipped
-        -- keys are sliders that fire rapidly while dragging; their effect still
-        -- shows on the next bag update, avoiding a repaint storm mid-drag.
+        -- Sliders fire rapidly while dragged, so they do not repaint at once; their
+        -- effect shows on the next bag update. Any other merchant setting repaints
+        -- immediately.
         local SKIP_MARKER_REFRESH = {
+            cleanupValuePercent = true,
             gearSafetyPercent = true,
             gearKeepAbove = true,
             consumableItemKeepAbove = true,
@@ -301,16 +257,10 @@ function JustJunk.BagMarkers.Initialize()
             ahItemsPerTrip = true,
         }
         JustJunk.ConfigModule.RegisterSettingListener("BagMarkers", function(module, key)
-            if module ~= "merchant" then return end
+            if module ~= "merchant" and not (module == nil and key == "enabled") then return end
             if SKIP_MARKER_REFRESH[key] then return end
 
             RefreshMarkerSettings()
-            -- Listeners run in no fixed order, and decisions read the settings
-            -- snapshot a merchant visit left behind; rebuild it before repainting.
-            if JustJunk.ItemEngine and JustJunk.ItemEngine.RefreshSessionSettings then
-                JustJunk.ItemEngine.RefreshSessionSettings()
-            end
-
             if markersEnabled then
                 JustJunk.BagMarkers.UpdateAll()
             else

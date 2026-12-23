@@ -1,6 +1,5 @@
 ----------------------------------------------------------------------
 -- MarketEngine.lua - Unified Pricing System
--- Author: wealdly | Version: 1.0.0
 ----------------------------------------------------------------------
 
 local addonName, JustJunk = ...
@@ -12,7 +11,6 @@ local type = type
 local rawget = rawget
 local tonumber = tonumber
 local tostring = tostring
-local pairs = pairs
 local ipairs = ipairs
 local string = string
 
@@ -24,14 +22,24 @@ local TSM_SOURCE_PRIORITY = {"dbminbuyout", "dbmarket", "dbhistorical"}
 -- Simple cache with TTL
 local priceCache = {}
 local CACHE_TTL = 30
-local NO_DATA_TTL = 5
--- How long "a source has not answered yet" is kept before the sources are asked again.
-local PENDING_TTL = 5
+-- How long "no price" and "a source has not answered yet" are kept before the sources are asked again.
+local NO_PRICE_TTL = 5
 local PENDING_MAX = 120
 
--- Availability checks are throttled to avoid repeatedly probing external addon APIs.
-local availabilityCache = {}
-local AVAILABILITY_TTL = 5
+-- What was learned about a source (is it there, did it read the market lately) is kept a few
+-- seconds, so a tooltip does not ask again each time.
+local PROBE_TTL = 5
+local probes = {}
+
+local function Remember(key, compute)
+	local now = GetTime()
+	local probe = probes[key]
+	if not probe or (now - probe.timestamp) >= PROBE_TTL then
+		probe = { value = compute(), timestamp = now }
+		probes[key] = probe
+	end
+	return probe.value
+end
 
 -- A price the source last saw more than this many days ago is reported as old.
 local OLD_PRICE_DAYS = 7
@@ -42,108 +50,30 @@ local SECONDS_PER_DAY = 86400
 local REFERENCE_ITEM_IDS = { 2589, 10940, 2770, 2318, 2447 }
 -- How many of them must be fresh where a single search could have priced one.
 local REFERENCE_ITEMS_FOR_SCAN = 3
-local tsmSourcesCache = {
-	sources = nil,
-	timestamp = 0,
-}
 
-----------------------------------------------------------------------
--- Pricing Source Registry
-----------------------------------------------------------------------
-
--- ageFunc answers the price's age in days (nil when the source cannot say), then a
--- note for the "why" text, then true when the price is old whatever its age.
--- readyFunc answers false while the source has no answer yet (not the same as no price).
--- recentScanFunc answers true when a reading from the last OLD_PRICE_DAYS days would
--- have priced the item had it been listed.
--- gearOnly marks a source that prices weapons and armor only: it has no price to be
--- missing for any other kind of item.
-local PRICING_SOURCES = {
-	tsm = {
-		name = "TSM",
-		checkFunc = "CheckTSM",
-		priceFunc = "GetTSMPrice"
-	},
-	auctionator = {
-		name = "Auctionator",
-		checkFunc = "CheckAuctionator",
-		priceFunc = "GetAuctionatorPrice",
-		ageFunc = "GetAuctionatorAge",
-		recentScanFunc = "IsAuctionatorScanRecent"
-	},
-	oribos = {
-		name = "Oribos Exchange",
-		checkFunc = "CheckOribos",
-		priceFunc = "GetOribosPrice",
-		ageFunc = "GetOribosAge",
-		recentScanFunc = "IsOribosDataRecent"
-	},
-	-- The two below read another addon's saved scan (WoW Forever).
-	oneforall = {
-		name = "OneForAll",
-		checkFunc = "CheckOneForAll",
-		priceFunc = "GetOneForAllPrice",
-		ageFunc = "GetOneForAllAge",
-		recentScanFunc = "IsOneForAllScanRecent",
-		gearOnly = true
-	},
-	-- No recentScanFunc: its scan follows its own list of items, not the whole market.
-	mastercraft = {
-		name = "Mastercraft",
-		checkFunc = "CheckMastercraft",
-		priceFunc = "GetMastercraftPrice",
-		ageFunc = "GetMastercraftAge"
-	},
-	bootybaybroker = {
-		name = "BootyBayBroker",
-		checkFunc = "CheckBootyBayBroker",
-		priceFunc = "GetBootyBayBrokerPrice",
-		ageFunc = "GetBootyBayBrokerAge",
-		readyFunc = "IsBootyBayBrokerReady",
-		recentScanFunc = "IsBootyBayBrokerDeliveryRecent"
-	}
-}
-
--- On WoW Forever Oribos Exchange comes last: its bundled prices (a median over days) fill
--- in for what the player's own scans, which are of the moment, have no fresh price for.
-local SORTED_SOURCE_IDS = JustJunk.IS_FOREVER
-	and {"tsm", "auctionator", "oneforall", "mastercraft", "bootybaybroker", "oribos"}
-	or {"tsm", "auctionator", "oribos", "oneforall", "mastercraft", "bootybaybroker"}
--- For a random-bonus version of gear it keeps its place on both clients: it prices each
--- version, where the sources after it can fall back on one price for all versions.
-local VARIANT_SOURCE_IDS = {"tsm", "auctionator", "oribos", "oneforall", "mastercraft", "bootybaybroker"}
-
--- Per preferred source: that one first, the others in the usual order.
-local function BuildSourceOrders(sourceIDs)
-	local orders = { auto = sourceIDs }
-	for _, preferred in ipairs(sourceIDs) do
-		local order = { preferred }
-		for _, sourceID in ipairs(sourceIDs) do
-			if sourceID ~= preferred then table.insert(order, sourceID) end
-		end
-		orders[preferred] = order
-	end
-	return orders
+-- Whether another addon's value can stand as its answer about a price: a real number, or
+-- nil for "none". Text, a table, NaN or infinity means the addon changed or broke.
+local function IsAnswer(value)
+	return value == nil or (type(value) == "number" and value == value and value ~= math.huge)
 end
-local SOURCE_ORDERS = BuildSourceOrders(SORTED_SOURCE_IDS)
-local VARIANT_SOURCE_ORDERS = BuildSourceOrders(VARIANT_SOURCE_IDS)
+
+-- One price from another addon's function, then true when it failed to answer. Failing is not
+-- "no price": nothing may be sold on it. nil, 0 and less are "no price".
+local function AskPrice(func, ...)
+	local ok, price = pcall(func, ...)
+	if not ok or not IsAnswer(price) then return 0, true end
+	return price and price > 0 and price or 0
+end
 
 local function ResolveTSMApi()
-	local tsmApiGlobal = rawget(_G, "TSM_API")
-	if tsmApiGlobal and type(tsmApiGlobal.GetCustomPriceValue) == "function" then
-		return tsmApiGlobal
-	end
-
-	local tsm = rawget(_G, "TSM")
-	if tsm and tsm.API and type(tsm.API.GetCustomPriceValue) == "function" then
-		return tsm.API
-	end
-
+	-- rawget: the table raises an error for a name it does not have.
+	local api = rawget(_G, "TSM_API")
+	if type(api) == "table" and type(rawget(api, "GetCustomPriceValue")) == "function" then return api end
 	return nil
 end
 
 local function GetTSMItemString(tsmAPI, itemLink, itemID)
-	if tsmAPI and type(tsmAPI.ToItemString) == "function" then
+	if type(rawget(tsmAPI, "ToItemString")) == "function" then
 		local ok, itemString = pcall(tsmAPI.ToItemString, itemLink)
 		if ok and type(itemString) == "string" and itemString ~= "" then
 			return itemString
@@ -151,51 +81,6 @@ local function GetTSMItemString(tsmAPI, itemLink, itemID)
 	end
 
 	return "i:" .. itemID
-end
-
-local function GetTSMSources(tsmAPI)
-	if not tsmAPI then return TSM_SOURCE_PRIORITY end
-
-	local now = GetTime()
-	if tsmSourcesCache.sources and (now - tsmSourcesCache.timestamp) < AVAILABILITY_TTL then
-		return tsmSourcesCache.sources
-	end
-
-	local orderedSources = {}
-	local keySet = {}
-	local hasSourceKeys = false
-
-	if type(tsmAPI.GetPriceSourceKeys) == "function" then
-		local result = {}
-		local ok, keys = pcall(tsmAPI.GetPriceSourceKeys, result)
-		if ok and type(keys) == "table" then
-			for _, key in ipairs(keys) do
-				if type(key) == "string" then
-					keySet[string.lower(key)] = true
-					hasSourceKeys = true
-				end
-			end
-		end
-	end
-
-	for _, source in ipairs(TSM_SOURCE_PRIORITY) do
-		if not hasSourceKeys or keySet[source] then
-			table.insert(orderedSources, source)
-		end
-	end
-
-	if #orderedSources == 0 then
-		orderedSources = TSM_SOURCE_PRIORITY
-	end
-
-	tsmSourcesCache.sources = orderedSources
-	tsmSourcesCache.timestamp = now
-	return orderedSources
-end
-
-local function GetOrderedSourceIDs(preferred, isVariant)
-	local orders = isVariant and VARIANT_SOURCE_ORDERS or SOURCE_ORDERS
-	return orders[preferred or "auto"] or orders.auto
 end
 
 ----------------------------------------------------------------------
@@ -225,84 +110,53 @@ local function CheckOribos()
 	return ok and hasData == true
 end
 
-local function GetCacheKey(itemLink)
-	if type(itemLink) ~= "string" then return nil end
-
-	-- Full item links preserve bonus/suffix/item-level variants and avoid cross-item pollution.
-	if itemLink:find("^|c%x+|Hitem:") then
-		return itemLink
-	end
-
-	local itemID = JustJunk.Utils.GetItemIDFromLink(itemLink)
-	if itemID then
-		return tostring(itemID)
-	end
-
-	return itemLink
-end
-
 ----------------------------------------------------------------------
 -- Price Retrieval Functions
 ----------------------------------------------------------------------
 
+-- Each answers the price (0 without one), a note on it, and true when the source failed to answer.
+
 local function GetTSMPrice(itemLink)
-	if not itemLink then return 0 end
-	
 	local itemID = JustJunk.Utils.GetItemIDFromLink(itemLink)
-	if not itemID then return 0 end
-	
 	local tsmAPI = ResolveTSMApi()
-	if not tsmAPI then return 0 end
-	
+	if not itemID or not tsmAPI then return 0 end
+
 	local itemString = GetTSMItemString(tsmAPI, itemLink, itemID)
-	local sources = GetTSMSources(tsmAPI) or TSM_SOURCE_PRIORITY
-	
-	for _, source in ipairs(sources) do
-		local success, price = pcall(tsmAPI.GetCustomPriceValue, source, itemString)
-		if success and type(price) == "number" and price > 0 then
-			return price
-		end
+	local anyFailed = false
+	for _, source in ipairs(TSM_SOURCE_PRIORITY) do
+		local price, failed = AskPrice(tsmAPI.GetCustomPriceValue, source, itemString)
+		if price > 0 then return price end
+		anyFailed = anyFailed or failed == true
 	end
-	
-	return 0
+	return 0, nil, anyFailed
 end
 
 local function GetAuctionatorPrice(itemLink)
-	if not itemLink or not CheckAuctionator() then return 0 end
-	
 	local itemID = JustJunk.Utils.GetItemIDFromLink(itemLink)
-	if not itemID then return 0 end
+	if not itemID or not CheckAuctionator() then return 0 end
 
-	-- CheckAuctionator() above already validated the API.v1 chain (no yield since).
 	local api = rawget(_G, "Auctionator").API.v1
-
-	-- Try by item link first
-	local success, price = pcall(api.GetAuctionPriceByItemLink, AUCTIONATOR_CALLER_ID, itemLink)
-	if success and type(price) == "number" and price > 0 then
-		return price
-	end
-	
-	-- Try by item ID
-	success, price = pcall(api.GetAuctionPriceByItemID, AUCTIONATOR_CALLER_ID, itemID)
-	if success and type(price) == "number" and price > 0 then
-		return price
-	end
-	
-	return 0
+	local price, linkFailed = AskPrice(api.GetAuctionPriceByItemLink, AUCTIONATOR_CALLER_ID, itemLink)
+	if price > 0 then return price end
+	local idFailed
+	price, idFailed = AskPrice(api.GetAuctionPriceByItemID, AUCTIONATOR_CALLER_ID, itemID)
+	return price, nil, price == 0 and (linkFailed or idFailed)
 end
 
 local function GetOribosPrice(itemLink)
-	if not itemLink or not CheckOribos() then return 0 end
 	local oeMarketInfo = rawget(_G, "OEMarketInfo")
-	if not oeMarketInfo then return 0 end
-	
-	local success, result = pcall(oeMarketInfo, itemLink, {})
-	if not success or not result or result.input ~= itemLink then
-		return 0
+	if not itemLink or type(oeMarketInfo) ~= "function" then return 0 end
+
+	local info = oeMarketInfo(itemLink, {})
+	-- An item it has no data on gives the table back empty. Any other answer without the item is
+	-- not one this reads.
+	if type(info) ~= "table" or info.input ~= itemLink then
+		return 0, nil, info ~= nil and (type(info) ~= "table" or next(info) ~= nil)
 	end
-	
-	return result.market and result.market > 0 and result.market or
-		   result.region and result.region > 0 and result.region or 0
+	local market, marketFailed = AskPrice(rawget, info, "market")
+	if market > 0 then return market end
+	local region, regionFailed = AskPrice(rawget, info, "region")
+	return region, nil, region == 0 and (marketFailed or regionFailed)
 end
 
 ----------------------------------------------------------------------
@@ -370,8 +224,6 @@ end
 -- OneForAll and Mastercraft (WoW Forever)
 -- Neither has a public price function, so their saved scans are read: read-only,
 -- with rawget and a type check at every level. Any other shape is "no price".
--- Should OneForAll_API.GetAuctionPrice / GetAuctionScanAge or
--- Mastercraft_API.GetPrice appear, those are called instead.
 ----------------------------------------------------------------------
 
 -- Epoch seconds, the clock both addons stamp their scans with.
@@ -414,14 +266,6 @@ local function GameString(name, arg)
 	if type(func) ~= "function" then return nil end
 	local ok, value = pcall(func, arg)
 	if ok and type(value) == "string" then return value end
-	return nil
-end
-
-local function ApiFunction(globalName, name)
-	local api = rawget(_G, globalName)
-	if type(api) ~= "table" then return nil end
-	local func = rawget(api, name)
-	if type(func) == "function" then return func end
 	return nil
 end
 
@@ -483,48 +327,36 @@ end
 -- Installed means its auction scan has been used: the addon does much else, and a
 -- player who never scans with it has no auction values there to update.
 local function CheckOneForAll()
-	if ApiFunction("OneForAll_API", "GetAuctionPrice") then return true end
 	local db = rawget(_G, "OneForAllDB")
 	return type(db) == "table" and type(rawget(db, "ahScan")) == "table"
 end
 
--- The price, then true when it is the price of this very random-bonus variant.
+-- The price, then true when it is the price of this very random-bonus variant, then true
+-- when the scan holds something for the item that is not a price.
 -- The scan holds Bind on Equip gear only: "var" by variant key, "fixed" by item ID.
 local function OneForAllLookup(itemLink)
 	if type(itemLink) ~= "string" then return 0, false end
-	local key, itemID, isVariant = OneForAllVariantKey(itemLink)
+	local key, itemID = OneForAllVariantKey(itemLink)
 	if not key then return 0, false end
-
-	local apiPrice = ApiFunction("OneForAll_API", "GetAuctionPrice")
-	if apiPrice then
-		local ok, price = pcall(apiPrice, itemLink)
-		if ok and type(price) == "number" and price > 0 then return price, isVariant end
-		return 0, false
-	end
 
 	local scan = OneForAllScan()
 	if not scan then return 0, false end
-	local price = PositiveNumber(rawget(scan, "var"), key)
+	local variants, fixed = rawget(scan, "var"), rawget(scan, "fixed")
+	local price = PositiveNumber(variants, key)
 	if price then return price, true end
-	price = PositiveNumber(rawget(scan, "fixed"), itemID)
+	price = PositiveNumber(fixed, itemID)
 	if price then return price, false end
-	return 0, false
+	return 0, false, not (type(variants) ~= "table" or IsAnswer(rawget(variants, key)))
+		or not (type(fixed) ~= "table" or IsAnswer(rawget(fixed, itemID)))
 end
 
 local function GetOneForAllPrice(itemLink)
-	return (OneForAllLookup(itemLink))
+	local price, _, failed = OneForAllLookup(itemLink)
+	return price, nil, failed
 end
 
 -- When the scan of this auction house was made (epoch seconds), or nil.
 local function GetOneForAllScanTime()
-	local apiAge = ApiFunction("OneForAll_API", "GetAuctionScanAge")
-	if apiAge then
-		local now = Now()
-		local ok, age = pcall(apiAge)
-		if now and ok and type(age) == "number" and age >= 0 then return now - age end
-		return nil
-	end
-
 	local scan = OneForAllScan()
 	local stamp = scan and rawget(scan, "t")
 	if type(stamp) == "number" then return stamp end
@@ -590,42 +422,37 @@ local function MastercraftBook()
 end
 
 local function CheckMastercraft()
-	if ApiFunction("Mastercraft_API", "GetPrice") then return true end
 	local db = rawget(_G, "MastercraftDB")
 	return type(db) == "table" and rawget(db, "pricesUnitFixed") == true and type(rawget(db, "prices")) == "table"
 end
 
 -- Mastercraft's own scanned unit price, when it saw it (epoch seconds) and whether its
 -- last reading found none listed ("gone", read as Mastercraft reads it: any value but
--- nil and false), or nil. Only its own scan counts: a price it passes on from another
--- addon carries no time seen, and that addon is asked directly above.
+-- nil and false), or nil; fourth, true when the entry is not one this can read. Only its own
+-- scan counts: a price it passes on from another addon carries no time seen, and that addon
+-- is asked directly above.
 local function MastercraftEntry(itemLink)
 	if type(itemLink) ~= "string" then return nil end
 	local itemID = JustJunk.Utils.GetItemIDFromLink(itemLink)
 	if not itemID then return nil end
 
-	local apiPrice = ApiFunction("Mastercraft_API", "GetPrice")
-	if apiPrice then
-		local ok, price, seenAt = pcall(apiPrice, itemID)
-		if ok and type(price) == "number" and price > 0 and type(seenAt) == "number" then
-			return price, seenAt, false
-		end
-		return nil
-	end
-
 	local book = MastercraftBook()
 	local items = book and rawget(book, "items")
 	if type(items) ~= "table" then return nil end
 	local entry = rawget(items, itemID)
-	local price = PositiveNumber(entry, "p")
-	local seenAt = price and rawget(entry, "t")
-	if type(seenAt) ~= "number" then return nil end
+	if entry == nil then return nil end
+	if type(entry) ~= "table" then return nil, nil, nil, true end
+	local price, seenAt = rawget(entry, "p"), rawget(entry, "t")
+	if not IsAnswer(price) or not IsAnswer(seenAt) then return nil, nil, nil, true end
+	price = PositiveNumber(entry, "p")
+	if not (price and seenAt) then return nil end
 	local gone = rawget(entry, "gone")
 	return price, seenAt, gone ~= nil and gone ~= false
 end
 
 local function GetMastercraftPrice(itemLink)
-	return (MastercraftEntry(itemLink)) or 0
+	local price, _, _, failed = MastercraftEntry(itemLink)
+	return price or 0, nil, failed
 end
 
 -- A price no longer listed stays as the last-known value and is old whatever its time.
@@ -652,7 +479,6 @@ local BROKER_OWNER = "JustJunk"
 local ITEM_FIGURE_NOTE = "the item's own figure, not this version's"
 
 local brokerRegistered = false
-local brokerDelivery = { recent = false, timestamp = nil }
 
 local function Index(tbl, key)
 	return tbl[key]
@@ -705,18 +531,20 @@ end
 
 -- False until it has read its prices for the session: every answer is nil until then
 -- and means "not yet". A version without the call cannot say, so its nil is "no price".
+-- Then true when the call itself failed.
 local function IsBootyBayBrokerReady()
 	local ready = BrokerCall("PricesReady")
 	if not ready then return true end
 	local ok, answer = pcall(ready)
-	return ok and answer == true
+	return ok and answer == true, not ok or type(answer) ~= "boolean"
 end
 
 -- Copper, age in seconds (nil when it does not know) and its source word for one
 -- argument, or nil.
 local function BrokerFigure(get, item)
 	local ok, copper, source, age = pcall(get, item)
-	if not ok or type(copper) ~= "number" or copper <= 0 then return nil end
+	if not ok or not IsAnswer(copper) then return nil, nil, nil, true end
+	if not copper or copper <= 0 then return nil end
 	if type(age) ~= "number" or age < 0 then age = nil end
 	return copper, age, source
 end
@@ -727,22 +555,24 @@ end
 local function BootyBayBrokerLookup(itemLink)
 	if type(itemLink) ~= "string" then return nil end
 	local get = BrokerCall("GetItemPrice")
-	if not get or not IsBootyBayBrokerReady() then return nil end
+	if not get then return nil end
+	local ready, readyFailed = IsBootyBayBrokerReady()
+	if not ready then return nil, nil, nil, readyFailed end
 
-	local copper, age = BrokerFigure(get, itemLink)
+	local copper, age, _, failed = BrokerFigure(get, itemLink)
 	if copper then return copper, age end
 
 	local _, itemID, isVariant = OneForAllVariantKey(itemLink)
-	if not (itemID and isVariant) then return nil end
-	copper, age = BrokerFigure(get, itemID)
-	if copper then return copper, age, ITEM_FIGURE_NOTE end
-	return nil
+	if not (itemID and isVariant) then return nil, nil, nil, failed end
+	local idFailed
+	copper, age, _, idFailed = BrokerFigure(get, itemID)
+	return copper, age, copper and ITEM_FIGURE_NOTE, failed or idFailed
 end
 
 -- The price, then a note when it is not the price of this very version.
 local function GetBootyBayBrokerPrice(itemLink)
-	local copper, _, note = BootyBayBrokerLookup(itemLink)
-	return copper or 0, note
+	local copper, _, note, failed = BootyBayBrokerLookup(itemLink)
+	return copper or 0, note, failed
 end
 
 local function GetBootyBayBrokerAge(itemLink)
@@ -755,27 +585,15 @@ end
 -- True when a delivered reading of the whole market is recent: one of the reference
 -- commodities has a "delivered" figure no older than OLD_PRICE_DAYS (a delivered
 -- figure never comes from a single search, so one is enough). Such a reading would
--- have priced any item that was listed. Kept for a few seconds, so a tooltip does not
--- ask again each time.
+-- have priced any item that was listed.
 local function IsBootyBayBrokerDeliveryRecent()
-	local now = GetTime()
-	if brokerDelivery.timestamp and (now - brokerDelivery.timestamp) < AVAILABILITY_TTL then
-		return brokerDelivery.recent
-	end
-
-	local recent = false
 	local get = BrokerCall("GetItemPrice")
-	if get and IsBootyBayBrokerReady() then
-		for _, itemID in ipairs(REFERENCE_ITEM_IDS) do
-			local copper, age, source = BrokerFigure(get, itemID)
-			if copper and source == "delivered" and age and age <= OLD_PRICE_DAYS * SECONDS_PER_DAY then
-				recent = true
-				break
-			end
-		end
+	if not get or not IsBootyBayBrokerReady() then return false end
+	for _, itemID in ipairs(REFERENCE_ITEM_IDS) do
+		local copper, age, source = BrokerFigure(get, itemID)
+		if copper and source == "delivered" and age and age <= OLD_PRICE_DAYS * SECONDS_PER_DAY then return true end
 	end
-	brokerDelivery.recent, brokerDelivery.timestamp = recent, now
-	return recent
+	return false
 end
 
 ----------------------------------------------------------------------
@@ -805,60 +623,101 @@ local function RegisterAuctionatorUpdates()
 	end
 end
 
-local auctionatorScan = { recent = false, timestamp = nil }
-
 -- True when Auctionator read the whole market lately. It keeps no scan time to ask
 -- for, so its prices tell: at least REFERENCE_ITEMS_FOR_SCAN of the reference
 -- commodities have a price it saw no more than OLD_PRICE_DAYS days ago. Either of its
 -- whole-market scans prices all of them at once; a search prices one, which is why
--- one fresh price is not enough. Kept for a few seconds, so a tooltip does not ask
--- again each time.
+-- one fresh price is not enough.
 local function IsAuctionatorScanRecent()
 	-- Also here, in case Auctionator loaded after Initialize() ran.
 	RegisterAuctionatorUpdates()
 
-	local now = GetTime()
-	if auctionatorScan.timestamp and (now - auctionatorScan.timestamp) < AVAILABILITY_TTL then
-		return auctionatorScan.recent
-	end
-
+	if not CheckAuctionator() then return false end
+	local api = rawget(_G, "Auctionator").API.v1
 	local fresh = 0
-	if CheckAuctionator() then
-		local api = rawget(_G, "Auctionator").API.v1
-		for _, itemID in ipairs(REFERENCE_ITEM_IDS) do
-			local price = AuctionatorNumber(api.GetAuctionPriceByItemID, itemID)
-			local age
-			if price and price > 0 then
-				age = AuctionatorNumber(api.GetAuctionAgeByItemID, itemID)
-			end
-			if age and age <= OLD_PRICE_DAYS then
-				fresh = fresh + 1
-				if fresh >= REFERENCE_ITEMS_FOR_SCAN then break end
-			end
+	for _, itemID in ipairs(REFERENCE_ITEM_IDS) do
+		local price = AuctionatorNumber(api.GetAuctionPriceByItemID, itemID)
+		local age = price and price > 0 and AuctionatorNumber(api.GetAuctionAgeByItemID, itemID)
+		if age and age <= OLD_PRICE_DAYS then fresh = fresh + 1 end
+	end
+	return fresh >= REFERENCE_ITEMS_FOR_SCAN
+end
+
+----------------------------------------------------------------------
+-- Pricing Source Registry
+----------------------------------------------------------------------
+
+-- Every price source, in the order they are asked. A new one is added here and nowhere else:
+-- the order, /jj status, /jj inspect pricing and the settings list all read this.
+--   addon     the folder name of its addon
+--   check     true while it can be asked
+--   price     the price (0 without one), a note on it, and true when it failed to answer
+--   age       the price's age in days (nil when it cannot say), a note, then true when the
+--             price is old whatever its age
+--   ready     false while it has no answer yet (not the same as no price)
+--   recent    true when a reading from the last OLD_PRICE_DAYS days would have priced the
+--             item had it been listed
+--   gearOnly  it prices weapons and armor only: it has no price to be missing for any other item
+--   filler    asked last, for what the player's own scans, which are of the moment, have no
+--             fresh price for: its prices are a median over days
+local SOURCES = {
+	{ id = "tsm", name = "TSM", label = "TSM (TradeSkillMaster)", addon = "TradeSkillMaster",
+		check = CheckTSM, price = GetTSMPrice },
+	{ id = "auctionator", name = "Auctionator", addon = "Auctionator",
+		check = CheckAuctionator, price = GetAuctionatorPrice, age = GetAuctionatorAge, recent = IsAuctionatorScanRecent },
+	{ id = "oribos", name = "Oribos Exchange", addon = "OribosExchange", filler = JustJunk.IS_FOREVER,
+		check = CheckOribos, price = GetOribosPrice, age = GetOribosAge, recent = IsOribosDataRecent },
+	{ id = "oneforall", name = "OneForAll", label = "OneForAll (gear scan)", addon = "OneForAll", gearOnly = true,
+		check = CheckOneForAll, price = GetOneForAllPrice, age = GetOneForAllAge, recent = IsOneForAllScanRecent },
+	-- No recent: its scan follows its own list of items, not the whole market.
+	{ id = "mastercraft", name = "Mastercraft", addon = "Mastercraft",
+		check = CheckMastercraft, price = GetMastercraftPrice, age = GetMastercraftAge },
+	{ id = "bootybaybroker", name = "BootyBayBroker", addon = "BootyBayBroker", ready = IsBootyBayBrokerReady,
+		check = CheckBootyBayBroker, price = GetBootyBayBrokerPrice, age = GetBootyBayBrokerAge,
+		recent = IsBootyBayBrokerDeliveryRecent },
+}
+JustJunk.MarketEngine.SOURCES = SOURCES
+for _, config in ipairs(SOURCES) do SOURCES[config.id] = config end
+
+-- The sources in order: the preferred one first, a filler last. A random-bonus version of gear
+-- keeps the filler in its place: it prices each version, where the sources after it can fall
+-- back on one price for all versions.
+local function GetSourceOrder(preferred, isVariant)
+	local order, fillers = {}, {}
+	if SOURCES[preferred] then order[1] = SOURCES[preferred] end
+	for _, config in ipairs(SOURCES) do
+		if config.id ~= preferred then
+			local list = config.filler and not isVariant and fillers or order
+			list[#list + 1] = config
 		end
 	end
-	auctionatorScan.recent, auctionatorScan.timestamp = fresh >= REFERENCE_ITEMS_FOR_SCAN, now
-	return auctionatorScan.recent
+	for _, config in ipairs(fillers) do order[#order + 1] = config end
+	return order
 end
 
-local function GetPriceBySource(sourceID, itemLink)
-	local config = PRICING_SOURCES[sourceID]
-	if not config then return 0 end
-
-	local priceFunc = JustJunk.MarketEngine[config.priceFunc]
-	if not priceFunc then return 0 end
-
-	return priceFunc(itemLink) or 0
+-- The one guard around what other addons answer: an error in one source is a source that
+-- failed to answer, and the others are still asked. Answers pcall's own way: ok, then the rest.
+local function Ask(config, field, itemLink)
+	local func = config[field]
+	if not func then return true end
+	local ok, first, second, third = pcall(func, itemLink)
+	if ok then return true, first, second, third end
+	JustJunk.Utils.Debug("Market", config.name .. " " .. field .. " failed: " .. tostring(first))
+	return false
 end
+
+-- The price (0 without one), a note on it, and true when the source failed to answer.
+local function GetPriceBySource(config, itemLink)
+	local ok, price, note, failed = Ask(config, "price", itemLink)
+	return price or 0, note, not ok or failed == true
+end
+JustJunk.MarketEngine.GetPriceBySource = GetPriceBySource
 
 -- The age of a source's price in days (nil when it cannot say), a note for the "why"
 -- text, and whether the price is old: more than OLD_PRICE_DAYS days, or marked old by
 -- the source whatever its age. A price of unknown age is not old: no guessing.
-local function GetPriceAge(sourceID, itemLink)
-	local config = PRICING_SOURCES[sourceID]
-	local ageFunc = config and config.ageFunc and JustJunk.MarketEngine[config.ageFunc]
-	if not ageFunc then return nil, nil, false end
-	local age, note, alwaysOld = ageFunc(itemLink)
+local function GetPriceAge(config, itemLink)
+	local _, age, note, alwaysOld = Ask(config, "age", itemLink)
 	if type(age) ~= "number" then age = nil end
 	return age, note, alwaysOld == true or (age ~= nil and age > OLD_PRICE_DAYS)
 end
@@ -867,10 +726,9 @@ end
 -- A source is waited for PENDING_MAX seconds from when it was first seen not ready:
 -- one that never finishes reading must not hold decisions for the whole session.
 local pendingSince = {}
-local function IsSourcePending(sourceID)
-	local config = PRICING_SOURCES[sourceID]
-	local readyFunc = config and config.readyFunc and JustJunk.MarketEngine[config.readyFunc]
-	if readyFunc == nil or readyFunc() then
+local function IsSourcePending(config)
+	local sourceID = config.id
+	if not config.ready or select(2, Ask(config, "ready")) then
 		pendingSince[sourceID] = nil
 		return false
 	end
@@ -883,162 +741,135 @@ end
 -- Cache Management
 ----------------------------------------------------------------------
 
+-- The full link for gear, whose item level and random bonus change its price, else the item ID.
+local function GetCacheKey(itemLink)
+	if itemLink:match("^|c%x+|Hitem:") then return itemLink end
+	local itemID = JustJunk.Utils.GetItemIDFromLink(itemLink)
+	return itemID and tostring(itemID) or itemLink
+end
+
 local function GetFromCache(cacheKey)
 	local entry = priceCache[cacheKey]
-	if entry and entry.source == "pending" then
-		if (GetTime() - entry.timestamp) < PENDING_TTL then return 0, "pending" end
-		return nil
-	end
-	if entry and entry.source == "no_data" and (GetTime() - entry.timestamp) < NO_DATA_TTL then
-		return 0, "no_data"
-	end
-	if entry and (GetTime() - entry.timestamp) < CACHE_TTL then
-		return entry.price, entry.source
-	end
+	local ttl = entry and entry.price == 0 and NO_PRICE_TTL or CACHE_TTL
+	if entry and (GetTime() - entry.timestamp) < ttl then return entry.price, entry.source end
 	return nil
 end
 
-local function SetCache(cacheKey, price, source)
-	local n = tonumber(price)
-	if not cacheKey or not n or n < 0 or not source then
-		return
-	end
-
-	priceCache[cacheKey] = {
-		price = n,
-		source = tostring(source),
-		timestamp = GetTime()
-	}
+local function Keep(cacheKey, price, source)
+	priceCache[cacheKey] = { price = price, source = source, timestamp = GetTime() }
+	return price, source
 end
 
 ----------------------------------------------------------------------
 -- Public API
 ----------------------------------------------------------------------
 
-function JustJunk.MarketEngine.IsSourceAvailable(sourceID)
-	local config = PRICING_SOURCES[sourceID]
-	if not config then return false end
-
-	local now = GetTime()
-	local cached = availabilityCache[sourceID]
-	if cached and (now - cached.timestamp) < AVAILABILITY_TTL then
-		return cached.available
-	end
-	
-	local checkFunc = JustJunk.MarketEngine[config.checkFunc]
-	local available = checkFunc and checkFunc() or false
-	availabilityCache[sourceID] = {
-		available = available,
-		timestamp = now,
-	}
-
-	return available
+local function IsAvailable(config)
+	return Remember(config.id, function() return select(2, Ask(config, "check")) == true end)
 end
 
+function JustJunk.MarketEngine.IsSourceAvailable(sourceID)
+	local config = SOURCES[sourceID]
+	return config ~= nil and IsAvailable(config)
+end
+
+-- An item every price source is asked for to see whether it still answers.
+local PROBE_LINK = "item:" .. REFERENCE_ITEM_IDS[1]
+
 function JustJunk.MarketEngine.GetSourceStatus()
-	local status = {
-		activeCount = 0,
-		sources = {}
-	}
-	
-	for sourceID, config in pairs(PRICING_SOURCES) do
-		local available = JustJunk.MarketEngine.IsSourceAvailable(sourceID)
-		status.sources[sourceID] = {
-			name = config.name,
-			available = available,
-		}
+	local addOns = rawget(_G, "C_AddOns")
+	local isLoaded = type(addOns) == "table" and addOns.IsAddOnLoaded or function() return false end
+	local status = { activeCount = 0, sources = {} }
+	for _, config in ipairs(SOURCES) do
+		local available = IsAvailable(config)
+		local state = available and "Available" or "Unavailable"
 		if available then
 			status.activeCount = status.activeCount + 1
+			if select(3, GetPriceBySource(config, PROBE_LINK)) then state = "installed, but its prices can't be read" end
+		elseif select(2, pcall(isLoaded, config.addon)) == true then
+			state = "installed, but has no prices JustJunk can read"
 		end
+		status.sources[config.id] = { name = config.name, available = available, state = state }
 	end
-	
 	return status
 end
 
--- Whether an installed price source prices this kind of item. With none, "no price"
--- means nobody looked, which is not "no auction value".
+-- Whether an installed price source prices this kind of item. With none, "no price" means nobody
+-- looked, which is not "no auction value".
 function JustJunk.MarketEngine.HasSourceFor(itemLink)
-	for _, sourceID in ipairs(SORTED_SOURCE_IDS) do
-		if JustJunk.MarketEngine.IsSourceAvailable(sourceID) then
-			local config = PRICING_SOURCES[sourceID]
-			if not config.gearOnly or IsGear(itemLink) then return true end
-		end
+	for _, config in ipairs(SOURCES) do
+		if IsAvailable(config) and (not config.gearOnly or IsGear(itemLink)) then return true end
 	end
 	return false
 end
 
 function JustJunk.MarketEngine.GetPrice(itemLink, preferredSource)
 	if not itemLink then return 0, "no_link" end
+	if type(itemLink) ~= "string" then return 0, "no_item_id" end
 
 	local cacheKey = GetCacheKey(itemLink)
-	if not cacheKey then return 0, "no_item_id" end
-	
-	-- Check cache first
 	local cached, source = GetFromCache(cacheKey)
-	if cached ~= nil then return cached, source end
-	
-	local isVariant = type(itemLink) == "string" and select(3, OneForAllVariantKey(itemLink))
-	local tryOrder = GetOrderedSourceIDs(preferredSource, isVariant)
+	if cached then return cached, source end
+
 	-- OneForAll scans each random-bonus variant of a piece of gear, so with no preferred
 	-- source its price for this very variant is asked first.
-	if (preferredSource or "auto") == "auto" and JustJunk.MarketEngine.IsSourceAvailable("oneforall") then
-		local _, isVariantPrice = OneForAllLookup(itemLink)
-		if isVariantPrice then tryOrder = VARIANT_SOURCE_ORDERS.oneforall end
+	local preferred = preferredSource or "auto"
+	if preferred == "auto" and JustJunk.MarketEngine.IsSourceAvailable("oneforall")
+		and select(2, OneForAllLookup(itemLink)) then
+		preferred = "oneforall"
 	end
-	
+	local tryOrder = GetSourceOrder(preferred, select(3, OneForAllVariantKey(itemLink)))
+
 	-- Try sources in order: the first fresh price wins, else the first old one. On WoW
 	-- Forever Oribos Exchange, asked last, also waits for a source still loading, and its
 	-- old price replaces an older one.
-	local oldPrice, oldSource, oldAge, pending
-	for _, sourceID in ipairs(tryOrder) do
-		if JustJunk.MarketEngine.IsSourceAvailable(sourceID) then
-			if IsSourcePending(sourceID) then
+	local oldPrice, oldSource, oldAge, pending, anyFailed
+	for _, config in ipairs(tryOrder) do
+		if IsAvailable(config) then
+			if IsSourcePending(config) then
 				pending = true
 			else
-				local price = GetPriceBySource(sourceID, itemLink)
+				local price, _, failed = GetPriceBySource(config, itemLink)
+				anyFailed = anyFailed or failed
 				if price > 0 then
-					local age, _, isOld = GetPriceAge(sourceID, itemLink)
-					local isFiller = JustJunk.IS_FOREVER and sourceID == "oribos"
-					if not isOld and not (isFiller and pending) then
-						SetCache(cacheKey, price, sourceID)
-						return price, sourceID
+					local age, _, isOld = GetPriceAge(config, itemLink)
+					if not isOld and not (config.filler and pending) then
+						return Keep(cacheKey, price, config.id)
 					end
-					if not oldSource or (isFiller and age and oldAge and age < oldAge) then
-						oldPrice, oldSource, oldAge = price, sourceID, age
+					if not oldSource or (config.filler and age and oldAge and age < oldAge) then
+						oldPrice, oldSource, oldAge = price, config.id, age
 					end
 				end
 			end
 		end
 	end
 
-	-- An old price is not acted on while a source that may hold a newer one is loading.
-	if oldSource and not pending then
-		SetCache(cacheKey, oldPrice, oldSource)
-		return oldPrice, oldSource
+	-- An old price is not acted on while a source that may hold a newer one is loading or broken.
+	if oldSource and not pending and not anyFailed then
+		return Keep(cacheKey, oldPrice, oldSource)
 	end
 
 	-- A source that has yet to answer may still have a price, which is not "no price":
 	-- reported as "pending" so nothing is decided on it. Kept for a few seconds, so
 	-- tooltips and bag markers do not ask every source each time; the source's word
 	-- that its prices changed (ClearCache) ends the wait sooner.
-	if pending then
-		SetCache(cacheKey, 0, "pending")
-		return 0, "pending"
-	end
-
-	SetCache(cacheKey, 0, "no_data")
-	return 0, "no_data"
+	-- "failed" is the same for a source that broke: it may be the one that had the price.
+	return Keep(cacheKey, 0, pending and "pending" or anyFailed and "failed" or "no_data")
 end
 
 -- Whether a source that has read its prices made a reading in the last OLD_PRICE_DAYS
 -- days that would have priced the item.
 local function HasRecentReading(itemLink)
-	for _, sourceID in ipairs(SORTED_SOURCE_IDS) do
-		local config = PRICING_SOURCES[sourceID]
-		local recentFunc = config.recentScanFunc and JustJunk.MarketEngine[config.recentScanFunc]
-		if recentFunc and JustJunk.MarketEngine.IsSourceAvailable(sourceID)
-			and not IsSourcePending(sourceID) and recentFunc(itemLink) then
-			return true
+	for _, config in ipairs(SOURCES) do
+		if config.recent and IsAvailable(config) and not IsSourcePending(config) then
+			-- A gear-only reading depends on the item; any other holds for every item.
+			local recent
+			if config.gearOnly then
+				recent = select(2, Ask(config, "recent", itemLink))
+			else
+				recent = Remember(config.id .. " recent", function() return select(2, Ask(config, "recent")) == true end)
+			end
+			if recent then return true end
 		end
 	end
 	return false
@@ -1060,13 +891,13 @@ end
 -- (ItemEngine.GetStaleAuctionValue).
 function JustJunk.MarketEngine.GetValueState(itemLink, preferredSource)
 	local price, source = JustJunk.MarketEngine.GetPrice(itemLink, preferredSource)
-	if price > 0 and PRICING_SOURCES[source] then
-		local age, note, isOld = GetPriceAge(source, itemLink)
+	if price > 0 then
+		local age, note, isOld = GetPriceAge(SOURCES[source], itemLink)
 		local why = "price age unknown"
 		if age then why = string.format("price is %d days old", math.floor(age)) end
 		if note then why = why .. ", " .. note end
 		if isOld then
-			if JustJunk.IS_FOREVER and source == "oribos" and HasRecentReading(itemLink) then
+			if SOURCES[source].filler and HasRecentReading(itemLink) then
 				return nil, why .. ", not listed in a recent scan"
 			end
 			return "old", why
@@ -1075,14 +906,14 @@ function JustJunk.MarketEngine.GetValueState(itemLink, preferredSource)
 	end
 
 	if source == "pending" then return nil, "a price source has not read its prices yet" end
+	if source == "failed" then return nil, "a price source failed to answer" end
 	if source ~= "no_data" then return nil, "no item to price" end
 	if HasRecentReading(itemLink) then return nil, "no price after a recent scan" end
 	local installed, couldPrice, pending = false, false, false
-	for _, sourceID in ipairs(SORTED_SOURCE_IDS) do
-		if JustJunk.MarketEngine.IsSourceAvailable(sourceID) then
-			local config = PRICING_SOURCES[sourceID]
+	for _, config in ipairs(SOURCES) do
+		if IsAvailable(config) then
 			installed = true
-			if IsSourcePending(sourceID) then
+			if IsSourcePending(config) then
 				pending = true
 			elseif not config.gearOnly or IsGear(itemLink) then
 				couldPrice = true
@@ -1097,40 +928,10 @@ end
 
 function JustJunk.MarketEngine.ClearCache()
 	priceCache = {}
-	availabilityCache = {}
-	brokerDelivery.timestamp = nil
-	auctionatorScan.timestamp = nil
-	tsmSourcesCache.sources = nil
-	tsmSourcesCache.timestamp = 0
+	probes = {}
 end
 
-----------------------------------------------------------------------
--- Expose source functions for direct access
-----------------------------------------------------------------------
-
-JustJunk.MarketEngine.CheckTSM = CheckTSM
-JustJunk.MarketEngine.CheckAuctionator = CheckAuctionator  
-JustJunk.MarketEngine.CheckOribos = CheckOribos
-JustJunk.MarketEngine.GetTSMPrice = GetTSMPrice
-JustJunk.MarketEngine.GetAuctionatorPrice = GetAuctionatorPrice
-JustJunk.MarketEngine.GetOribosPrice = GetOribosPrice
-JustJunk.MarketEngine.GetAuctionatorAge = GetAuctionatorAge
-JustJunk.MarketEngine.GetOribosAge = GetOribosAge
-JustJunk.MarketEngine.IsOribosDataRecent = IsOribosDataRecent
-JustJunk.MarketEngine.CheckOneForAll = CheckOneForAll
-JustJunk.MarketEngine.CheckMastercraft = CheckMastercraft
-JustJunk.MarketEngine.GetOneForAllPrice = GetOneForAllPrice
-JustJunk.MarketEngine.GetMastercraftPrice = GetMastercraftPrice
-JustJunk.MarketEngine.GetOneForAllAge = GetOneForAllAge
-JustJunk.MarketEngine.GetMastercraftAge = GetMastercraftAge
 JustJunk.MarketEngine.GetOneForAllScanTime = GetOneForAllScanTime
-JustJunk.MarketEngine.IsAuctionatorScanRecent = IsAuctionatorScanRecent
-JustJunk.MarketEngine.IsOneForAllScanRecent = IsOneForAllScanRecent
-JustJunk.MarketEngine.CheckBootyBayBroker = CheckBootyBayBroker
-JustJunk.MarketEngine.GetBootyBayBrokerPrice = GetBootyBayBrokerPrice
-JustJunk.MarketEngine.GetBootyBayBrokerAge = GetBootyBayBrokerAge
-JustJunk.MarketEngine.IsBootyBayBrokerReady = IsBootyBayBrokerReady
-JustJunk.MarketEngine.IsBootyBayBrokerDeliveryRecent = IsBootyBayBrokerDeliveryRecent
 JustJunk.MarketEngine.OLD_PRICE_DAYS = OLD_PRICE_DAYS
 
 ----------------------------------------------------------------------

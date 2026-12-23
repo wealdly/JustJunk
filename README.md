@@ -32,7 +32,7 @@ When in doubt, it keeps: if no price addon is there to value an item, or its typ
 - Recipes are only sold once you already know them
 - Your best food, drink, bandage and potion of each type (health, mana and so on) is always kept, however low its level and however many stacks of it you carry
 - Consumables you have outgrown (required level 10 or more below yours, with a better one of the same type in your bags) lose their automatic keeps and need four times the usual auction profit to stay. Crafting materials have no level rule
-- Soulbound, BoA, and BoW protection - account-bound items are kept unless they're grey consumables/trade goods
+- Account-bound (BoA, BoW) items are kept unless they're grey
 - Reagents and enchanting materials are evaluated alongside trade goods; soulbound crafting materials are protected
 - Collectibles are protected: toys, mounts, companion pets, currency, and housing decor are never sold
 - Session sale summary on completion (items sold and total vendor value)
@@ -46,7 +46,7 @@ When in doubt, it keeps: if no price addon is there to value an item, or its typ
 
 ### Item-Level-Aware Gear Evaluation
 
-- A single "gear safety margin" keeps gear within a percentage of the item level equipped in that slot
+- A single "gear safety margin" keeps gear within a percentage of the item level equipped in that slot (Retail; on WoW Forever gear is judged by JustGear's score, and without JustGear most non-grey gear is kept)
 - Falls back to your average item level when the slot is empty
 - Equipment-set protection: items in a saved equipment set are always kept
 
@@ -108,6 +108,7 @@ values.
 /jj junk <itemLink|itemID>         - Always vendor an item
 /jj clear <itemLink|itemID>        - Remove a manual override
 /jj overrides                      - Show override list counts
+/jj bank                           - Pull sellable junk from the bank into your bags
 /jj cleanup                        - Review very low-value non-stackable junk
 /jj status                         - Show settings and price source status
 /jj inspect pricing <itemLink|id>  - Show per-source pricing diagnostics
@@ -117,10 +118,10 @@ values.
 
 ## Technical Notes
 
-- **Fail-open safety** - item-protection checks are written so that missing APIs or enum changes keep an item rather than risk selling it; protective enum fields are verified against current game data
-- **Session-cached scanning** - sell scans persist scan state and cache merchant/category settings, with locked slots retried on later ticks
+- **Fail-safe** - item-protection checks are written so that missing APIs or enum changes keep an item rather than risk selling it; protective enum fields are verified against current game data
+- **Session-cached scanning** - sell scans persist scan state, with locked slots retried on later ticks
 - **Reactive settings** - option changes apply immediately to active evaluation state without waiting for the next merchant open
-- **Event-driven** - merchant, bag-update, and equipment-change events drive work; price and availability lookups are cached with TTLs
+- **Event-driven** - merchant and bag-update events drive work; price and availability lookups are cached with TTLs
 
 ## Acknowledgments & Credits
 

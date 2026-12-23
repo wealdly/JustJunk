@@ -23,7 +23,7 @@ if (-not $body) {
     exit 1
 }
 
-# 2. Bump the .toc version.
+# 2. Bump the .toc version (written in step 3, once the changelog anchor is found).
 $toc = Get-Content "JustJunk.toc"
 if (-not ($toc -match '^##\s*Version:')) {
     Write-Host "Could not find '## Version:' in JustJunk.toc." -ForegroundColor Red
@@ -32,7 +32,6 @@ if (-not ($toc -match '^##\s*Version:')) {
 $toc = $toc -replace '^(##\s*Version:\s*).*', "`${1}$Version"
 # The colored version in the title (shown in the AddOns list) follows the Version line.
 $toc = $toc -replace '^(##\s*Title:.*\|cff[0-9A-Fa-f]{6}v)[^|]*(\|r)', "`${1}$Version`${2}"
-Set-Content "JustJunk.toc" $toc
 
 # 3. Insert "## [Version] - date" + body into CHANGELOG.md, right after "## [Unreleased]".
 $changelog = Get-Content "CHANGELOG.md"
@@ -52,6 +51,7 @@ if (-not $inserted) {
     Write-Host "Could not find '## [Unreleased]' anchor in CHANGELOG.md." -ForegroundColor Red
     exit 1
 }
+Set-Content "JustJunk.toc" $toc
 Set-Content "CHANGELOG.md" $out
 
 # 4. Reset UNRELEASED.md to the empty skeleton.

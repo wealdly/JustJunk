@@ -1,6 +1,5 @@
 ----------------------------------------------------------------------
--- Utils.lua - Shared Utilities and Constants  
--- Author: wealdly | Version: 1.0.0
+-- Utils.lua - Shared Utilities and Constants
 ----------------------------------------------------------------------
 
 local addonName, JustJunk = ...
@@ -126,12 +125,6 @@ function JustJunk.Utils.CreateItemLocation(bag, slot)
 	return location and location:IsValid() and location or nil
 end
 
-function JustJunk.Utils.GetEquipSlotForItem(itemLink)
-	if not itemLink then return nil end
-	local _, _, _, _, _, _, _, _, equipSlot = C_Item.GetItemInfo(itemLink)
-	return equipSlot
-end
-
 function JustJunk.Utils.TableMerge(target, defaults)
 	if type(target) ~= "table" or type(defaults) ~= "table" then
 		return target
@@ -183,32 +176,15 @@ end
 
 function JustJunk.Utils.IterateBagSlots()
 	local bagIDs = JustJunk.Utils.GetAllBagIDs()
-	local bagData = {}
-	for i = 1, #bagIDs do
-		local bagID = bagIDs[i]
-		bagData[i] = {
-			id = bagID,
-			slots = C_Container.GetContainerNumSlots(bagID) or 0,
-		}
-	end
-
-	local bagIndex, slotIndex = 1, 0
-	
+	local bagIndex, slot = 1, 0
 	return function()
-		while bagIndex <= #bagData do
-			local currentBag = bagData[bagIndex]
-			local bagID = currentBag.id
-			local maxSlots = currentBag.slots
-			
-			slotIndex = slotIndex + 1
-			if slotIndex <= maxSlots then
-				return bagID, slotIndex
-			else
-				bagIndex = bagIndex + 1
-				slotIndex = 0
+		while bagIDs[bagIndex] do
+			slot = slot + 1
+			if slot <= (C_Container.GetContainerNumSlots(bagIDs[bagIndex]) or 0) then
+				return bagIDs[bagIndex], slot
 			end
+			bagIndex, slot = bagIndex + 1, 0
 		end
-		return nil
 	end
 end
 

@@ -1,19 +1,9 @@
 ----------------------------------------------------------------------
--- Core.lua - Event Dispatcher and Merchant Automation
--- Author: wealdly | Version: 1.0.0
+-- Core.lua - Startup, Events, and Merchant and Loot Automation
 ----------------------------------------------------------------------
 
 local addonName, JustJunk = ...
 _G.JustJunk = JustJunk
-
-----------------------------------------------------------------------
--- Event Handler Configuration
-----------------------------------------------------------------------
-
-local EVENT_HANDLERS = {
-	-- Equipment events
-	["PLAYER_EQUIPMENT_CHANGED"] = {"ItemEngine", "OnEquipmentChanged"}
-}
 
 ----------------------------------------------------------------------
 -- State Management
@@ -74,7 +64,7 @@ local function LootStillAvailable(pending)
 			and IsQuestLoot(slot, pending.lootLink) == pending.isQuestLoot
 	end
 	if Matches(pending.lootSlot) then return true end
-	for slot = 1, (GetNumLootItems and GetNumLootItems() or 0) do
+	for slot = 1, GetNumLootItems() do
 		if Matches(slot) then
 			pending.lootSlot = slot
 			return true
@@ -110,6 +100,25 @@ local function DestroyJunkStack(junk)
 	return true
 end
 
+local function DescribeJunk(junk)
+	return junk.itemLink .. " x" .. junk.stackCount .. " (" .. JustJunk.Utils.FormatMoney(junk.value) .. ")"
+end
+
+-- Destroys the stack, then waits for the bag update that confirms it.
+local function DestroyAndConfirm(pending, junk, isPending, cancel, timerKey, timeoutMessage)
+	pending.phase = "deleting"
+	if not DestroyJunkStack(junk) then
+		cancel()
+		return
+	end
+	JustJunk.Utils.ScheduleOnce(timerKey, 3, function()
+		if isPending() and pending.phase == "deleting" then
+			JustJunk.Utils.Print(timeoutMessage)
+			cancel()
+		end
+	end)
+end
+
 -- Seconds between per-item sells. One server action per tick, so this is the
 -- sustained sell rate (~7/sec) - kept below the server's action rate limit to
 -- avoid a flood disconnect. Grey junk bypasses this via the native bulk sale.
@@ -141,18 +150,8 @@ if StaticPopupDialogs then
 				return
 			end
 
-			pending.phase = "deleting"
-			if not DestroyJunkStack(current) then
-				CancelPendingLootReplacement()
-				return
-			end
-
-			JustJunk.Utils.ScheduleOnce("loot_delete_timeout", 3, function()
-				if pendingLootReplacement == pending and pending.phase == "deleting" then
-					JustJunk.Utils.Print("Could not confirm a free bag slot; retry looting manually.")
-					CancelPendingLootReplacement()
-				end
-			end)
+			DestroyAndConfirm(pending, current, function() return pendingLootReplacement == pending end, CancelPendingLootReplacement,
+				"loot_delete_timeout", "Could not confirm a free bag slot; retry looting manually.")
 		end,
 		OnCancel = function(self, pending, reason)
 			if pendingLootReplacement == pending then
@@ -179,7 +178,7 @@ if StaticPopupDialogs then
 		button2 = CANCEL,
 		OnAccept = function(self, pending)
 			if pending ~= pendingCleanup or not pending or pending.phase ~= "confirm_destroy" then return end
-			if not CanDestroyJunk() or (GetNumLootItems and GetNumLootItems() > 0) then
+			if not CanDestroyJunk() or GetNumLootItems() > 0 then
 				JustJunk.Utils.Print("Cleanup is no longer safe; nothing was destroyed.")
 				CancelCleanup()
 				return
@@ -192,20 +191,17 @@ if StaticPopupDialogs then
 				return
 			end
 
-			pending.phase = "deleting"
-			if not DestroyJunkStack(current) then
-				CancelCleanup()
-				return
-			end
-			JustJunk.Utils.ScheduleOnce("junk_cleanup_timeout", 3, function()
-				if pendingCleanup == pending and pending.phase == "deleting" then
-					JustJunk.Utils.Print("Could not confirm cleanup; restart it manually.")
-					CancelCleanup()
-				end
-			end)
+			DestroyAndConfirm(pending, current, function() return pendingCleanup == pending end, CancelCleanup,
+				"junk_cleanup_timeout", "Could not confirm cleanup; restart it manually.")
 		end,
 		OnCancel = function(self, pending)
 			if pendingCleanup == pending then CancelCleanup() end
+		end,
+		OnHide = function(self, pending)
+			-- Still shown means only the interface was hidden: the dialog comes back with it.
+			if not self:IsShown() and pending and pending == pendingCleanup and pending.phase == "confirm_destroy" then
+				pendingCleanup = nil
+			end
 		end,
 		showAlert = true,
 		timeout = 0,
@@ -227,17 +223,8 @@ if StaticPopupDialogs then
 				CancelPendingLootReplacement()
 				return
 			end
-			pending.phase = "deleting"
-			if not DestroyJunkStack(current) then
-				CancelPendingLootReplacement()
-				return
-			end
-			JustJunk.Utils.ScheduleOnce("loot_delete_timeout", 3, function()
-				if pendingLootReplacement == pending and pending.phase == "deleting" then
-					JustJunk.Utils.Print("Could not confirm a free bag slot; check your bags.")
-					CancelPendingLootReplacement()
-				end
-			end)
+			DestroyAndConfirm(pending, current, function() return pendingLootReplacement == pending end, CancelPendingLootReplacement,
+				"loot_delete_timeout", "Could not confirm a free bag slot; check your bags.")
 		end,
 		OnCancel = function(self, pending)
 			if pending == pendingLootReplacement then CancelPendingLootReplacement() end
@@ -255,15 +242,7 @@ end
 ----------------------------------------------------------------------
 
 local function GetConfig(key)
-	return JustJunk.ConfigModule and JustJunk.ConfigModule.Get(nil, key)
-end
-
-local function DispatchToModule(moduleName, methodName, ...)
-	local module = JustJunk[moduleName]
-	if module and module[methodName] then
-		return JustJunk.Utils.SafeCall(module[methodName], ...)
-	end
-	return nil
+	return JustJunk.ConfigModule.Get(nil, key)
 end
 
 ----------------------------------------------------------------------
@@ -286,8 +265,7 @@ end
 -- Once-only sale summary, shared by the sell-loop completion and merchant close.
 local function PrintSaleSummary()
 	if saleSummaryPrinted then return end
-	local report = JustJunk.ItemEngine and JustJunk.ItemEngine.GetSellSessionReport
-		and JustJunk.ItemEngine.GetSellSessionReport()
+	local report = JustJunk.ItemEngine.GetSellSessionReport()
 	if report and report.soldCount and report.soldCount > 0 then
 		JustJunk.Utils.Print("Sold " .. report.soldCount .. " item(s) for " .. JustJunk.Utils.FormatMoney(report.totalValue or 0))
 		if (report.staleValueCount or 0) > 0 then
@@ -341,7 +319,7 @@ local function SellItems()
 		return
 	end
 	
-	if JustJunk.ItemEngine and JustJunk.ItemEngine.SellNextItem() then
+	if JustJunk.ItemEngine.SellNextItem() then
 		if MerchantFrame and MerchantFrame:IsShown() then
 			JustJunk.Utils.ScheduleOnce('sell_items', SELL_THROTTLE, SellItems)
 		else
@@ -364,22 +342,13 @@ local function OnConfigChanged(module, key, value)
 			sellingActive = false
 		end
 
-		if JustJunk.ItemEngine and JustJunk.ItemEngine.RefreshSessionSettings then
-			JustJunk.ItemEngine.RefreshSessionSettings()
-		end
-
 		if key == "replaceJunkWhenFull" and value ~= true then
 			CancelPendingLootReplacement()
 		end
 
-		if key == "preferredPricingSource" and JustJunk.MarketEngine and JustJunk.MarketEngine.ClearCache then
+		if key == "preferredPricingSource" then
 			JustJunk.MarketEngine.ClearCache()
 		end
-		return
-	end
-
-	if not module and key == "enabled" and value == false then
-		sellingActive = false
 	end
 end
 
@@ -401,13 +370,9 @@ OnMerchantShow = function()
 	end
 	
 	-- Reset selling session
-	if JustJunk.ItemEngine then
-		JustJunk.ItemEngine.ResetSellSession()
-	end
+	JustJunk.ItemEngine.ResetSellSession()
 	saleSummaryPrinted = false
-	if JustJunk.MarketEngine then
-		JustJunk.MarketEngine.ClearCache()
-	end
+	JustJunk.MarketEngine.ClearCache()
 	
 	JustJunk.Utils.Debug("Core", "Merchant opened - starting selling process")
 	
@@ -434,9 +399,7 @@ OnMerchantShow = function()
 
 		-- Let WoW bulk-sell grey junk natively first (instant, respects the bag
 		-- exclude-from-junk flag); the per-item loop then handles selective selling.
-		if JustJunk.ItemEngine and JustJunk.ItemEngine.SellGreyJunkNatively then
-			JustJunk.ItemEngine.SellGreyJunkNatively()
-		end
+		JustJunk.ItemEngine.SellGreyJunkNatively()
 
 		-- Start intelligent selling
 		sellingActive = true
@@ -448,12 +411,8 @@ OnMerchantClosed = function()
 	sellingActive = false
 	merchantSalePaused = false
 	PrintSaleSummary()
-	if JustJunk.ItemEngine then
-		JustJunk.ItemEngine.ResetSellSession()
-	end
-	if JustJunk.MarketEngine then
-		JustJunk.MarketEngine.ClearCache()
-	end
+	JustJunk.ItemEngine.ResetSellSession()
+	JustJunk.MarketEngine.ClearCache()
 	if CursorHasItem and CursorHasItem() then ClearCursor() end
 end
 
@@ -470,7 +429,7 @@ end
 local function FindPendingLootSlots()
 	local candidates = {}
 	-- Native auto-loot and addons with cached LootSlot references bypass Lua hooks.
-	for slot = 1, (GetNumLootItems and GetNumLootItems() or 0) do
+	for slot = 1, GetNumLootItems() do
 		local link = GetLootSlotLink(slot)
 		if link then
 			local count = GetLootSlotCount(slot)
@@ -502,14 +461,12 @@ local function HandleFullBags(notify, retries, quietWhenFree)
 			end)
 			return
 		end
-		local slots = GetNumLootItems and GetNumLootItems() or 0
+		local slots = GetNumLootItems()
 		if notify and slots == 0 and not lootWindowOpen then
 			local junk = JustJunk.ItemEngine.FindLowestValueJunkForRoom()
 			if junk then
 				pendingLootReplacement = { phase = "confirm_destroy", noLoot = true, junk = junk }
-				if not StaticPopup_Show(MAKE_ROOM_POPUP,
-					junk.itemLink .. " x" .. junk.stackCount .. " (" .. JustJunk.Utils.FormatMoney(junk.value) .. ")",
-					nil, pendingLootReplacement) then
+				if not StaticPopup_Show(MAKE_ROOM_POPUP, DescribeJunk(junk), nil, pendingLootReplacement) then
 					JustJunk.Utils.Print("Could not show the make-room confirmation; nothing was destroyed.")
 					CancelPendingLootReplacement()
 				end
@@ -564,7 +521,7 @@ local function HandleFullBags(notify, retries, quietWhenFree)
 	}
 	local dialog = StaticPopup_Show(
 		REPLACE_LOOT_POPUP,
-		junk.itemLink .. " x" .. junk.stackCount .. " (" .. JustJunk.Utils.FormatMoney(junk.value) .. ")",
+		DescribeJunk(junk),
 		selectedLoot.link .. " x" .. selectedLoot.count .. (selectedLoot.isQuestLoot
 			and " (quest item)" or " (" .. JustJunk.Utils.FormatMoney(junk.lootValue) .. ")"),
 		pendingLootReplacement
@@ -583,7 +540,7 @@ local function ScheduleLootReplacementCheck(delay, notify, quietWhenFree)
 end
 
 function JustJunk.OnLootStalled()
-	if not GetNumLootItems or GetNumLootItems() == 0 then return end
+	if GetNumLootItems() == 0 then return end
 	-- A stall is also reported for a loot that made no progress with bag space to spare. Only
 	-- a bags-full error in this same frame makes a free slot worth a chat line.
 	ScheduleLootReplacementCheck(0, true, bagsFullErrorAt ~= GetTime())
@@ -648,7 +605,7 @@ end
 ShowNextCleanupItem = function()
 	local cleanup = pendingCleanup
 	if not cleanup then return end
-	if not CanDestroyJunk() or (GetNumLootItems and GetNumLootItems() > 0) then
+	if not CanDestroyJunk() or GetNumLootItems() > 0 then
 		JustJunk.Utils.Print("Cleanup stopped; clear your cursor and leave combat or the loot window before restarting.")
 		CancelCleanup()
 		return
@@ -670,8 +627,7 @@ ShowNextCleanupItem = function()
 	cleanup.cutoff = report.cutoff
 	cleanup.junk = junk
 	cleanup.phase = "confirm_destroy"
-	local dialog = StaticPopup_Show(CLEANUP_POPUP,
-		junk.itemLink .. " x" .. junk.stackCount .. " (" .. JustJunk.Utils.FormatMoney(junk.value) .. ")",
+	local dialog = StaticPopup_Show(CLEANUP_POPUP, DescribeJunk(junk),
 		report.count .. " eligible stack(s), worth " .. JustJunk.Utils.FormatMoney(report.totalValue)
 			.. " in total. Average occupied bag slot: " .. JustJunk.Utils.FormatMoney(report.average)
 			.. ".\nJunk must be below " .. report.percent
@@ -719,9 +675,6 @@ local function RegisterEvents()
 		eventFrame:RegisterEvent("LOOT_CLOSED")
 		eventFrame:RegisterEvent("LOOT_OPENED")
 		eventFrame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-		for event in pairs(EVENT_HANDLERS) do
-			eventFrame:RegisterEvent(event)
-		end
 		eventsRegistered = true
 		JustJunk.Utils.Debug("Core", "Events registered")
 	end
@@ -732,13 +685,11 @@ local function UnregisterEvents()
 		eventFrame:UnregisterAllEvents()
 		eventsRegistered = false
 		lootWindowOpen = false
+		-- MERCHANT_CLOSED, which clears these, is not heard while disabled.
+		sellingActive = false
+		merchantSalePaused = false
 		CancelPendingLootReplacement()
 		CancelCleanup()
-		
-		for _, moduleName in ipairs(moduleList) do
-			DispatchToModule(moduleName, "OnDisable")
-		end
-		
 		JustJunk.Utils.Debug("Core", "Events unregistered")
 	end
 end
@@ -748,20 +699,15 @@ end
 ----------------------------------------------------------------------
 
 eventFrame:SetScript("OnEvent", function(self, event, ...)
-	-- Merchant events bypass the automation gate; CLOSED must always clean up.
+	-- Shift, Ctrl or Alt held skips the visit; CLOSED must always clean up.
 	if event == "MERCHANT_SHOW" then
 		if JustJunk.Utils.ShouldAutomate() then OnMerchantShow() end
-		return
 	elseif event == "MERCHANT_CLOSED" then
 		OnMerchantClosed()
-		return
 	elseif event == "UI_ERROR_MESSAGE" then
-		local errorType, message = ...
-		if (ERR_INV_FULL and (errorType == ERR_INV_FULL or message == ERR_INV_FULL))
-			or (ERR_BAG_FULL and message == ERR_BAG_FULL)
-			or (ERR_LOOT_BAG_FULL and message == ERR_LOOT_BAG_FULL)
-			or (ERR_LOOT_NO_SPACE and message == ERR_LOOT_NO_SPACE)
-			or message == "Inventory is full." then
+		local _, message = ...
+		if message and (message == ERR_INV_FULL or message == ERR_BAG_FULL or message == ERR_LOOT_BAG_FULL
+			or message == ERR_LOOT_NO_SPACE or message == "Inventory is full.") then
 			local now = GetTime()
 			bagsFullErrorAt = now
 			-- A loot closed in this frame was closed over this error by a handler that ran
@@ -771,10 +717,8 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
 				ScheduleLootReplacementCheck(0, true)
 			end
 		end
-		return
 	elseif event == "BAG_UPDATE_DELAYED" then
 		HandleBagUpdate()
-		return
 	elseif event == "LOOT_CLOSED" then
 		if pendingLootReplacement then
 			JustJunk.Utils.Debug("Core", "Make Room cancelled: LOOT_CLOSED")
@@ -783,19 +727,16 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
 		autoLootActive = false
 		lootClosedAt = GetTime()
 		CancelPendingLootReplacement()
-		return
 	elseif event == "LOOT_OPENED" then
 		lootWindowOpen = true
 		CancelCleanup()
 		-- Let normal looting settle before checking what remains in full bags.
 		ScheduleLootReplacementCheck(0.2, false)
-		return
 	elseif event == "GET_ITEM_INFO_RECEIVED" then
 		local _, success = ...
 		if lootWindowOpen and success and CanReplaceLoot() then
 			ScheduleLootReplacementCheck(0.1, false)
 		end
-		return
 	elseif event == "LOOT_SLOT_CLEARED" then
 		local slot = ...
 		if pendingLootReplacement and slot == pendingLootReplacement.lootSlot then
@@ -804,19 +745,6 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
 				CancelPendingLootReplacement()
 			end
 		end
-		return
-	end
-
-	-- Handle other events if automation is enabled
-	if not GetConfig("enabled") or not JustJunk.Utils.ShouldAutomate() or not JustJunk.Utils.IsSafeForAutomation() then
-		return
-	end
-
-	-- ponytail: one {module, method} pair per event; restore a pair-loop only if
-	-- an event ever needs several handlers.
-	local handlers = EVENT_HANDLERS[event]
-	if handlers then
-		DispatchToModule(handlers[1], handlers[2], ...)
 	end
 end)
 
@@ -841,13 +769,9 @@ initFrame:RegisterEvent("ADDON_LOADED")
 initFrame:SetScript("OnEvent", function(self, event, loadedAddonName)
 	if loadedAddonName == addonName then
 		-- Initialize config module first
-		if JustJunk.ConfigModule and JustJunk.ConfigModule.Initialize then
-			JustJunk.ConfigModule.Initialize()
-			if JustJunk.ConfigModule.RegisterSettingListener then
-				JustJunk.ConfigModule.RegisterSettingListener("Core", OnConfigChanged)
-			end
-			JustJunk.Utils.Debug("Core", "Config modules ready")
-		end
+		JustJunk.ConfigModule.Initialize()
+		JustJunk.ConfigModule.RegisterSettingListener("Core", OnConfigChanged)
+		JustJunk.Utils.Debug("Core", "Config modules ready")
 		
 		-- Initialize other modules
 		local loadedModules = {}
@@ -868,7 +792,7 @@ initFrame:SetScript("OnEvent", function(self, event, loadedAddonName)
 			loadMessage = loadMessage .. " (" .. table.concat(loadedModules, ", ") .. ")"
 		end
 		
-		if JustJunk.ConfigModule and JustJunk.ConfigModule.IsDebugMode and JustJunk.ConfigModule.IsDebugMode() then
+		if JustJunk.ConfigModule.IsDebugMode() then
 			print("|cff00ccff" .. loadMessage .. "|r")
 		end
 	end

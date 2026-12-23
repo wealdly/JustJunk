@@ -1,6 +1,5 @@
 ----------------------------------------------------------------------
--- ItemEngine.lua - Simplified Item Evaluation Pipeline
--- Author: wealdly | Version: 1.0.0
+-- ItemEngine.lua - Item Evaluation Pipeline
 ----------------------------------------------------------------------
 
 local addonName, JustJunk = ...
@@ -18,20 +17,23 @@ local ItemLocation = ItemLocation
 local CursorHasItem = CursorHasItem
 local ClearCursor = ClearCursor
 local pcall = pcall
+local ipairs = ipairs
 
--- WoW Forever gear scoring (contract v1). JustGear owns it now; an older JustQuest
--- still publishes the same table, so it stays as the fallback.
+-- Gear scoring (contract v1), then true when a scorer is there but not one this version can
+-- read. JustGear owns it now; an older JustQuest still publishes the same table, so it stays
+-- as the fallback.
 function JustJunk.ItemEngine.GetGearScoring()
+	local unreadable = false
 	for _, name in ipairs({"JustGear", "JustQuest"}) do
 		local provider = rawget(_G, name)
 		local scoring = type(provider) == "table" and provider.GearScoring
-		if scoring and scoring.version == 1 and type(scoring.EvaluateItem) == "function" then
+		if type(scoring) == "table" and scoring.version == 1 and type(scoring.EvaluateItem) == "function" then
 			return scoring
 		end
+		unreadable = unreadable or not not scoring
 	end
-	return nil
+	return nil, unreadable
 end
-local ipairs = ipairs
 
 ----------------------------------------------------------------------
 -- Equipment Slot Mapping
@@ -66,13 +68,10 @@ local EQUIPMENT_SLOT_MAP = {
 -- State Management
 ----------------------------------------------------------------------
 
-local averageItemLevel = nil
 local soldThisSession = {}
 local sellRetryCounts = {}
-local sessionSettings = nil
 local sessionSlots = nil
 local sessionScanIndex = 1
-local sessionProtectedBags = nil
 local sessionReport = nil
 local MAX_UNCONFIRMED_SELL_RETRIES = 2
 local lockedRescans = 0
@@ -99,14 +98,6 @@ local function BuildSessionSlotList()
 	return slots
 end
 
-local function BuildSessionProtectedBags()
-	local protectedBags = {}
-	for bagID = JustJunk.BAG_CONSTANTS.BACKPACK, JustJunk.BAG_CONSTANTS.MAX_BAGS do
-		protectedBags[bagID] = JustJunk.Utils.IsBagProtected(bagID)
-	end
-	return protectedBags
-end
-
 local function NewSessionReport()
 	return { soldCount = 0, totalValue = 0, staleValueCount = 0, qualities = {}, sources = {} }
 end
@@ -121,31 +112,17 @@ end
 local function GetOverrideMode(itemID)
 	if not itemID then return nil end
 
-	local keepItems = sessionSettings and sessionSettings.forceKeepItems
-	if not keepItems then
-		keepItems = JustJunk.ConfigModule and JustJunk.ConfigModule.Get("merchant", "forceKeepItems")
-	end
-	if keepItems and keepItems[itemID] then
-		return "keep"
-	end
+	local keepItems = JustJunk.ConfigModule.Get("merchant", "forceKeepItems")
+	if keepItems and keepItems[itemID] then return "keep" end
 
-	local sellItems = sessionSettings and sessionSettings.forceSellItems
-	if not sellItems then
-		sellItems = JustJunk.ConfigModule and JustJunk.ConfigModule.Get("merchant", "forceSellItems")
-	end
-	if sellItems and sellItems[itemID] then
-		return "sell"
-	end
+	local sellItems = JustJunk.ConfigModule.Get("merchant", "forceSellItems")
+	if sellItems and sellItems[itemID] then return "sell" end
 
 	return nil
 end
 
--- Session-or-config boolean with default-true (~= false) keep semantics: reads
--- the sell-session snapshot when one is active, else live merchant config.
-local function SessionBool(key)
-	if sessionSettings then
-		return sessionSettings[key] ~= false
-	end
+-- A merchant setting that is on unless it was turned off.
+local function MerchantBool(key)
 	return JustJunk.ConfigModule.Get("merchant", key) ~= false
 end
 
@@ -198,12 +175,16 @@ local function ObjectiveItemName(text)
 end
 
 local function GetQuestieDB()
-	local db = rawget(_G, "LibQuestieDB")
-	if type(db) ~= "table" or type(db.RequireContract) ~= "function"
-		or not (db.Quest and db.Quest.Get and db.Item and db.Item.Get) then
-		return nil
+	local db
+	local getLibrary = rawget(_G, "GetLibQuestieDB")
+	if type(getLibrary) == "function" then
+		db = getLibrary(QUESTIEDB_CONTRACT, addonName)
+	else
+		-- Older QuestieDB.
+		db = rawget(_G, "LibQuestieDB")
+		if type(db) ~= "table" or not db.RequireContract(QUESTIEDB_CONTRACT) then return nil end
 	end
-	return db.RequireContract(QUESTIEDB_CONTRACT) and db or nil
+	return type(db) == "table" and db.Quest.Get and db.Item.Get and db or nil
 end
 
 local function AddQuestieItems(db, questID, title, ids)
@@ -230,7 +211,11 @@ local function BuildQuestNeeds()
 	if not (questLog and questLog.GetNumQuestLogEntries and questLog.GetInfo and questLog.GetQuestObjectives) then
 		return needs
 	end
-	local db = GetQuestieDB()
+	local dbOk, db = pcall(GetQuestieDB)
+	if not dbOk then
+		JustJunk.Utils.Debug("Item", "QuestieDB check failed: " .. tostring(db))
+		db = nil
+	end
 	for index = 1, questLog.GetNumQuestLogEntries() or 0 do
 		local info = questLog.GetInfo(index)
 		if info and not info.isHeader and info.questID then
@@ -264,7 +249,7 @@ end
 
 -- Whether Poor (grey) items are auto-sold (gates the native bulk pass, the
 -- per-item loop, and bag markers).
-local function ShouldSellGreys() return SessionBool("sellGreyJunk") end
+local function ShouldSellGreys() return MerchantBool("sellGreyJunk") end
 
 -- "missing" or "old" (then why) when a decision rested on an auction value the
 -- player could refresh, else nil. priceSource is what the decision returned: only
@@ -277,7 +262,7 @@ function JustJunk.ItemEngine.GetStaleAuctionValue(priceSource, itemData)
 		return nil
 	end
 
-	local preferred = sessionSettings and sessionSettings.preferredPricingSource or JustJunk.ConfigModule.Get("merchant", "preferredPricingSource")
+	local preferred = JustJunk.ConfigModule.Get("merchant", "preferredPricingSource")
 	local state, why = JustJunk.MarketEngine.GetValueState(itemData.itemLink, preferred)
 	if state == "missing" or state == "old" then return state, why end
 	return nil
@@ -391,24 +376,6 @@ local ARMOR_TYPE_SLOTS = {
 	INVTYPE_FEET = true, INVTYPE_WRIST = true, INVTYPE_HAND = true,
 }
 
--- True when the item is body armor of a type this character's class does not
--- wear (e.g. cloth on a rogue). Strict and level-independent: a rogue uses
--- leather, period. Such a piece can never be an upgrade, so it is safe to sell.
--- Non-armor and no-type slots (cloaks, rings, necks, trinkets, shields, weapons)
--- are never flagged. Needs no Pawn data.
--- The player's class -> armor subclass can't change in a session, so resolve it
--- once instead of calling UnitClass for every gear item (false = computed, none).
-local playerArmorSubclass = nil
-local function GetPlayerArmorSubclass()
-	if playerArmorSubclass == nil then
-		local _, class = UnitClass("player")
-		if class then
-			playerArmorSubclass = CLASS_ARMOR_SUBCLASS[class] or false
-		end
-	end
-	return playerArmorSubclass or nil
-end
-
 -- Gear a class can never use, at any level. Wands are certain on every client
 -- (Mage, Priest and Warlock only). On WoW Forever the full rule comes from the
 -- game's own SkillLineAbility table (build 1.60.1.71139): each weapon and armor
@@ -490,40 +457,23 @@ local function IsRestrictedToOtherClass(itemData)
 	return GetClassRestriction(itemData) == "other"
 end
 
--- Skills this character actually knows (WoW Forever trains weapon and armor
--- skills; retail has none to train). Item subclass -> proficiency spell, checked
--- against Forever's SkillLineAbility (build 1.60.1.71139).
-local FOREVER_WEAPON_PROFICIENCY = {
-	[0] = 196, [1] = 197, [2] = 264, [3] = 266, [4] = 198, [5] = 199, [6] = 200, [7] = 201,
-	[8] = 202, [10] = 227, [13] = 15590, [15] = 1180, [16] = 2567, [18] = 5011, [19] = 5009,
-}  -- axes, bows, guns, maces, polearms, swords, staves, fist, daggers, thrown, crossbows, wands
+-- Armor skills this character actually knows (WoW Forever trains them; retail has none to
+-- train). Item subclass -> proficiency spell, checked against Forever's SkillLineAbility
+-- (build 1.60.1.71139).
 local FOREVER_ARMOR_PROFICIENCY = { [1] = 9078, [2] = 9077, [3] = 8737, [4] = 750, [6] = 9116 }
 local CLOTH_PROFICIENCY = 9078  -- every Forever class knows it
 
--- "weapon" or "armor" when this Forever character does not know the item's
--- proficiency yet, else nil. Every class knows Cloth: if it reads as unknown the
--- client isn't reporting proficiencies, so the check stands down.
-local function GetMissingProficiency(itemData)
-	if not (JustJunk.IS_FOREVER and IsPlayerSpell) then return nil end
-	local ok, missing = pcall(function()
-		if not IsPlayerSpell(CLOTH_PROFICIENCY) then return nil end
-		local kind, spell
-		if itemData.classID == JustJunk.ITEM_CLASS.WEAPON then
-			kind, spell = "weapon", FOREVER_WEAPON_PROFICIENCY[itemData.subClassID]
-		elseif itemData.classID == JustJunk.ITEM_CLASS.ARMOR then
-			kind, spell = "armor", FOREVER_ARMOR_PROFICIENCY[itemData.subClassID]
-		end
-		if spell and not IsPlayerSpell(spell) then return kind end
-		return nil
-	end)
-	return ok and missing or nil
-end
-
--- Armor this Forever character can't wear yet, judged by its armor skills alone.
--- Only a fallback for when no gear scoring is loaded: the scorer rates not-yet
+-- Armor this Forever character can't wear yet, judged by its armor skills alone. Every class
+-- knows Cloth: if it reads as unknown the client isn't reporting proficiencies, so the check
+-- stands down. Only a fallback for when no gear scoring is loaded: the scorer rates not-yet
 -- gear within its skill horizon, and its verdict decides instead.
 local function IsUnwearableArmorWithoutScoring(itemData)
-	return GetMissingProficiency(itemData) == "armor" and not JustJunk.ItemEngine.GetGearScoring()
+	if not (JustJunk.IS_FOREVER and IsPlayerSpell) or itemData.classID ~= JustJunk.ITEM_CLASS.ARMOR then return false end
+	local scoring, unreadable = JustJunk.ItemEngine.GetGearScoring()
+	local spell = FOREVER_ARMOR_PROFICIENCY[itemData.subClassID]
+	if scoring or unreadable or not spell then return false end
+	local ok, missing = pcall(function() return IsPlayerSpell(CLOTH_PROFICIENCY) and not IsPlayerSpell(spell) end)
+	return ok and missing == true
 end
 
 -- Gear this character can't use: never (class rules, another class's item) or
@@ -536,44 +486,33 @@ local function IsUnusableGear(itemData)
 		or IsUnwearableArmorWithoutScoring(itemData)
 end
 
+-- True when the item is body armor of a type this character's class does not
+-- wear (e.g. cloth on a rogue). Strict and level-independent: a rogue uses
+-- leather, period. Such a piece can never be an upgrade, so it is safe to sell.
+-- Non-armor and no-type slots (cloaks, rings, necks, trinkets, shields, weapons)
+-- are never flagged. Needs no Pawn data.
 local function IsWrongArmorTypeForClass(itemData)
 	if itemData.classID ~= JustJunk.ITEM_CLASS.ARMOR then return false end
 	if not ARMOR_TYPE_SUBCLASS_SET[itemData.subClassID] then return false end
 	if not ARMOR_TYPE_SLOTS[itemData.equipSlot] then return false end
 
-	local classType = GetPlayerArmorSubclass()
-	if not classType then return false end
-
-	return itemData.subClassID ~= classType
+	local _, class = UnitClass("player")
+	local classType = class and CLASS_ARMOR_SUBCLASS[class]
+	return classType ~= nil and itemData.subClassID ~= classType
 end
 
--- Trade Goods subclasses tie to the profession that gathers or crafts them. Enum
--- fields resolve to the live values; the documented numbers are fallbacks so a
--- renamed field never builds a nil table key. (Herb 9, Metal & Stone 7, Leather 6,
--- Cloth 5, Cooking 8, Enchanting 12, Jewelcrafting 4, Inscription 16.)
-local TG_SUB = Enum.ItemTradegoodsSubclass or {}
-local TRADEGOOD_SUBCLASS = {
-	HERB          = TG_SUB.Herb          or 9,
-	METAL_STONE   = TG_SUB.MetalAndStone or 7,
-	LEATHER       = TG_SUB.Leather       or 6,
-	CLOTH         = TG_SUB.Cloth         or 5,
-	COOKING       = TG_SUB.Meat or TG_SUB.Cooking or 8,
-	ENCHANTING    = TG_SUB.Enchanting    or 12,
-	JEWELCRAFTING = TG_SUB.Jewelcrafting or 4,
-	INSCRIPTION   = TG_SUB.Inscription   or 16,
-}
-
--- Trade good subclass -> base profession skill-line ID (stable since Classic;
--- GetProfessionInfo's 7th return reports the base line, not the expansion variant).
+-- Trade good item subclass -> the base skill line of the profession that gathers or crafts it
+-- (GetProfessionInfo's 7th return reports the base line, not the expansion variant). Neither
+-- client has an enum for these subclasses.
 local TRADEGOOD_PROFESSION = {
-	[TRADEGOOD_SUBCLASS.HERB]          = 182, -- Herbalism
-	[TRADEGOOD_SUBCLASS.METAL_STONE]   = 186, -- Mining
-	[TRADEGOOD_SUBCLASS.LEATHER]       = 393, -- Skinning
-	[TRADEGOOD_SUBCLASS.CLOTH]         = 197, -- Tailoring
-	[TRADEGOOD_SUBCLASS.COOKING]       = 185, -- Cooking
-	[TRADEGOOD_SUBCLASS.ENCHANTING]    = 333, -- Enchanting
-	[TRADEGOOD_SUBCLASS.JEWELCRAFTING] = 755, -- Jewelcrafting
-	[TRADEGOOD_SUBCLASS.INSCRIPTION]   = 773, -- Inscription
+	[4]  = 755, -- Jewelcrafting
+	[5]  = 197, -- Cloth: Tailoring
+	[6]  = 393, -- Leather: Skinning
+	[7]  = 186, -- Metal and stone: Mining
+	[8]  = 185, -- Cooking
+	[9]  = 182, -- Herbs: Herbalism
+	[12] = 333, -- Enchanting
+	[16] = 773, -- Inscription
 }
 
 -- Miscellaneous subclasses that protect a collectible from being sold. Fallbacks
@@ -797,25 +736,20 @@ local function GetProfessionToolUser(itemData)
 	return nil
 end
 
-local function GetCharacterReagents()
-	return GetCharacterEntry("craftReagents")
-end
-
 -- Leveling mode (off by default): of a scanned profession, keep only reagents a
 -- recipe still gives skill for. Each stored reagent maps to the highest skill at
 -- which a recipe using it still gives points (0: none does; true: stored before
 -- this was recorded, so unknown and kept).
 local function LevelingMaterialsOnly()
-	if sessionSettings then return sessionSettings.levelingMaterialsOnly == true end
 	return JustJunk.ConfigModule.Get("merchant", "levelingMaterialsOnly") == true
 end
 
 -- The profession name when this item is a crafting material for one you have
 -- and have not turned off for this character (skipMaterials[guid][skillLine]).
 local function GetCraftingProfession(itemData)
-	if not SessionBool("keepCraftingMaterials") then return nil end
+	if not MerchantBool("keepCraftingMaterials") then return nil end
 	local professions = GetPlayerProfessions()
-	local learned = GetCharacterReagents() or {}
+	local learned = GetCharacterEntry("craftReagents") or {}
 	local skipped = GetCharacterEntry("skipMaterials") or {}
 	local leveling = LevelingMaterialsOnly()
 	-- Useful whatever the skill level, so leveling mode does not drop these.
@@ -849,13 +783,12 @@ end
 -- not, with the highest skill each one can still be leveled to: a recipe's
 -- maxTrivialLevel unless it is already grey (Trivial) or, when learned, can no
 -- longer skill up; a recipe with no difficulty yet counts while your skill is
--- below its grey level. Skips
--- someone else's linked or guild list, NPC crafting, a profession you don't have,
--- and a list still showing the previous profession (the next update rescans).
+-- below its grey level. Skips someone else's linked or guild list, NPC crafting,
+-- a profession you don't have, and a list still showing the previous profession
+-- (the next update rescans).
 local PROFESSION_SCAN_DELAY = 0.5
 local TRIVIAL_DIFFICULTY = (Enum.TradeskillRelativeDifficulty and Enum.TradeskillRelativeDifficulty.Trivial) or 3
 local TOOL_REQUIREMENT = (Enum.RecipeRequirementType and Enum.RecipeRequirementType.Totem) or 1
-local professionScanTimer = nil
 
 local function ScanProfessionWindow()
 	local tradeSkill = C_TradeSkillUI
@@ -936,7 +869,7 @@ local function GetDisenchantSkill(itemData)
 	if (itemData.quality or 0) < 2 or itemData.quality > 4 or NO_DISENCHANT_ITEM[itemData.itemID]
 		or (itemData.classID ~= JustJunk.ITEM_CLASS.ARMOR and itemData.classID ~= JustJunk.ITEM_CLASS.WEAPON)
 		or NO_DISENCHANT_SLOT[itemData.equipSlot or ""]
-		or not SessionBool("keepGreensForDisenchanting") then
+		or not MerchantBool("keepGreensForDisenchanting") then
 		return nil
 	end
 	return GetPlayerProfessions()[ENCHANTING_SKILL_LINE]
@@ -977,17 +910,33 @@ local bestConsumables, bestConsumablesAt = nil, nil
 
 local buffFoodStats = nil
 
+-- One answer from the combat helper's item lists, or nil without one; then true when the
+-- function is there but failed.
+local function AskSpellDB(method, ...)
+	local libStub = rawget(_G, "LibStub")
+	local spellDB = libStub and libStub("JustAC-SpellDB", true)
+	local func = type(spellDB) == "table" and spellDB[method]
+	if type(func) ~= "function" then return nil end
+	local ok, answer = pcall(func, ...)
+	if ok then return answer end
+	JustJunk.Utils.Debug("Item", method .. " failed: " .. tostring(answer))
+	return nil, true
+end
+
+local function AskSpellDBList(method, ...)
+	local list, failed = AskSpellDB(method, ...)
+	if type(list) == "table" then return list, false end
+	return {}, failed or list ~= nil
+end
+
 -- The stat a buff food gives, from the helper's food list (fixed for the session). A food
 -- listed with no stat is its own type: its buff is unknown, so nothing outgrows it.
-local function GetBuffFoodStat(spellDB, itemID)
+local function GetBuffFoodStat(itemID)
 	if not buffFoodStats then
 		buffFoodStats = {}
-		if type(spellDB.GetPrecombatBuffItems) == "function" then
-			local ok, items = pcall(spellDB.GetPrecombatBuffItems, "food")
-			for _, entry in ipairs(ok and type(items) == "table" and items or {}) do
-				if type(entry) == "table" and entry.id then
-					buffFoodStats[entry.id] = type(entry.stat) == "string" and entry.stat or ("item " .. entry.id)
-				end
+		for _, entry in ipairs(AskSpellDBList("GetPrecombatBuffItems", "food")) do
+			if type(entry) == "table" and entry.id then
+				buffFoodStats[entry.id] = type(entry.stat) == "string" and entry.stat or ("item " .. entry.id)
 			end
 		end
 	end
@@ -997,13 +946,8 @@ end
 local function GetConsumableType(itemLink, itemID)
 	local ok, spellName = pcall(C_Item.GetItemSpell, itemLink)
 	if not (ok and type(spellName) == "string") then return nil end
-	local libStub = rawget(_G, "LibStub")
-	local spellDB = libStub and libStub("JustAC-SpellDB", true)
-	if spellDB and type(spellDB.GetPrecombatBuffCategory) == "function" then
-		local isBuffOk, category = pcall(spellDB.GetPrecombatBuffCategory, itemID)
-		if isBuffOk and category == "food" then
-			return spellName .. " (buff " .. GetBuffFoodStat(spellDB, itemID) .. ")"
-		end
+	if AskSpellDB("GetPrecombatBuffCategory", itemID) == "food" then
+		return spellName .. " (buff " .. GetBuffFoodStat(itemID) .. ")"
 	end
 	return spellName
 end
@@ -1087,10 +1031,11 @@ end
 -- A consumable is outgrown when its required level is a full tier below yours (food
 -- and drink come in tiers 10 levels apart) and you carry a better usable one of its
 -- type. Only potions, food, drink and bandages: their best is always kept, so
--- outgrowing one can never leave you with none of the type. Its automatic keeps then lapse, and only a clearly better auction profit (this
--- many times the keep-above value) saves it. Without a required level (Light of Elune,
--- fishing lures) the level says nothing about its use, so it is never outgrown.
--- Neither is a crafting reagent, which can be worth using at any level.
+-- outgrowing one can never leave you with none of the type. Its automatic keeps then
+-- lapse, and only a clearly better auction profit (this many times the keep-above value)
+-- saves it. Without a required level (Light of Elune, fishing lures) the level says
+-- nothing about its use, so it is never outgrown. Neither is a crafting reagent, which
+-- can be worth using at any level.
 local OUTGROWN_LEVELS = 10
 local OUTGROWN_KEEP_ABOVE_FACTOR = 4
 
@@ -1112,57 +1057,61 @@ end
 -- recomputed for every bag slot. Being Well Fed food is not enough once outgrown;
 -- a pick is what you would use right now, so it is kept at any level.
 local RECOMMENDED_TTL = 2
-local recommendedItems, recommendedAt = nil, nil
+local recommendedItems, recommendedAt, recommendationsFailed = nil, nil, false
 
-local function BuildRecommendedItems(spellDB)
-	local picks = {}
+-- The picks by item ID, then true when the helper failed to give one of them.
+local function BuildRecommendedItems()
+	local picks, anyFailed = {}, false
 	local function Pick(method, label, ...)
-		if type(spellDB[method]) ~= "function" then return end
-		local ok, pick = pcall(spellDB[method], ...)
-		if not ok then
-			JustJunk.Utils.Debug("Item", method .. " failed: " .. tostring(pick))
-			return
-		end
+		local pick, failed = AskSpellDB(method, ...)
+		anyFailed = anyFailed or failed == true
 		if type(pick) == "table" then
 			-- Buff entries can also be toys or spells; only bag items matter here.
-			pick = (pick.source or "item") == "item" and pick.id or nil
+			if (pick.source or "item") ~= "item" then return end
+			pick = pick.id or true
 		end
-		if pick and not picks[pick] then picks[pick] = label end
+		if type(pick) == "number" then
+			picks[pick] = picks[pick] or label
+		elseif pick then
+			anyFailed = true -- an answer, but no item this can read
+		end
 	end
 	for _, kind in ipairs({ "food", "drink", "bandage" }) do
 		Pick("GetBestRecoveryItem", "recovery " .. kind, kind)
 	end
 	Pick("GetBestHealingItem", "best healing item")
-	if type(spellDB.GetPrecombatBuffCategories) == "function" then
-		local ok, categories = pcall(spellDB.GetPrecombatBuffCategories)
-		for _, category in ipairs(ok and categories or {}) do
-			Pick("GetBestOwnedBuff", "pre-pull buff", category)
-		end
+	local categories, listFailed = AskSpellDBList("GetPrecombatBuffCategories")
+	for _, category in ipairs(categories) do
+		Pick("GetBestOwnedBuff", "pre-pull buff", category)
 	end
-	return picks
+	return picks, anyFailed or listFailed
 end
 
 local function GetRecommendedReason(itemData)
 	local itemID = itemData.itemID
-	local libStub = rawget(_G, "LibStub")
-	local spellDB = libStub and libStub("JustAC-SpellDB", true)
-	if not (spellDB and itemID) then return nil end
-	if type(spellDB.GetPrecombatBuffCategory) == "function"
-		and spellDB.GetPrecombatBuffCategory(itemID) == "food" and not IsOutgrownConsumable(itemData) then
+	if not itemID then return nil end
+	local category, failed = AskSpellDB("GetPrecombatBuffCategory", itemID)
+	failed = failed or (category ~= nil and type(category) ~= "string")
+	if category == "food" and not IsOutgrownConsumable(itemData) then
 		return "pre-pull buff food"
 	end
 	local now = GetTime()
 	if not recommendedItems or (now - recommendedAt) > RECOMMENDED_TTL then
-		recommendedItems, recommendedAt = BuildRecommendedItems(spellDB), now
+		recommendedAt = now
+		recommendedItems, recommendationsFailed = BuildRecommendedItems()
 	end
-	return recommendedItems[itemID]
+	if recommendedItems[itemID] then return recommendedItems[itemID] end
+	-- A helper that fails may have named it: a consumable is kept.
+	if (failed or recommendationsFailed) and itemData.classID == JustJunk.ITEM_CLASS.CONSUMABLE then
+		return "combat helper failed"
+	end
+	return nil
 end
 
 -- Why the character needs this item, or nil: a crafting material for its recipes,
 -- gear an enchanter keeps to disenchant, a consumable its combat helper would
--- offer, or one made for its class. On Forever each disenchant is a skill point to 20, then a falling chance
--- of one until 60; past that, the dust and essences are what the leveling enchants
--- use. Shared by selling and Make Room so neither can drop such items.
+-- offer, or one made for its class. Shared by selling and Make Room so neither can
+-- drop such items.
 local function GetSkillKeepReason(itemData)
 	local recommended = GetRecommendedReason(itemData)
 	if recommended then
@@ -1283,11 +1232,7 @@ end
 local function PawnSaysNotAnUpgrade(itemData)
 	if not itemData.itemLink then return false end
 
-	local usePawn = sessionSettings and sessionSettings.usePawnUpgradeCheck
-	if usePawn == nil then
-		usePawn = JustJunk.ConfigModule.Get("merchant", "usePawnUpgradeCheck")
-	end
-	if usePawn ~= true then return false end
+	if JustJunk.ConfigModule.Get("merchant", "usePawnUpgradeCheck") ~= true then return false end
 
 	if not rawget(_G, "PawnIsInitialized") then return false end
 	local getItemData = rawget(_G, "PawnGetItemData")
@@ -1334,12 +1279,7 @@ local function CompareItemLevel(itemData)
 	-- Prefer the item level equipped in this item's own slot; fall back to the
 	-- player's average item level when that slot is empty.
 	local reference = JustJunk.ItemEngine.GetEquippedItemLevelForSlot(itemData)
-	if not reference then
-		if not averageItemLevel then
-			averageItemLevel = JustJunk.Utils.SafeCall(GetAverageItemLevel)
-		end
-		reference = averageItemLevel
-	end
+		or JustJunk.Utils.SafeCall(GetAverageItemLevel)
 
 	if not reference or reference <= 0 then
 		-- Nothing to compare against - keep the item to be safe.
@@ -1511,12 +1451,9 @@ local function CheckAuctionValue(itemData, keepAbove, valuePerSlot)
 		return true, "soulbound item - auction value irrelevant", "bound"
 	end
 
-	local preferred = sessionSettings and sessionSettings.preferredPricingSource or JustJunk.ConfigModule.Get("merchant", "preferredPricingSource")
+	local preferred = JustJunk.ConfigModule.Get("merchant", "preferredPricingSource")
 	local auctionPrice, source = JustJunk.MarketEngine.GetPrice(itemData.itemLink, preferred)
 	if auctionPrice == 0 then
-		if itemData.quality == 0 then
-			return true, "grey item, safe to sell", source or "no_data"
-		end
 		local unpricedSale
 		if valuePerSlot then
 			-- Stackable commodities with no findable price aren't worth a bag slot.
@@ -1534,17 +1471,20 @@ local function CheckAuctionValue(itemData, keepAbove, valuePerSlot)
 			unpricedSale = "common gear with no AH listing"
 		end
 		if not unpricedSale then
-			-- Uncommon and better gear with no market data is kept: it may carry auction value we
-			-- can't see, so "keep when uncertain" applies. Off-type
-			-- gear is still cleared when soulbound (returned above as bound) or when a
-			-- known price is below the threshold; a tradeable piece of unknown worth is
-			-- not vendored on a guess.
+			-- Uncommon and better gear with no market data is kept: it may carry auction
+			-- value we can't see. Off-type gear is still cleared when soulbound (returned
+			-- above as bound) or when a known price is below the threshold; a tradeable
+			-- piece of unknown worth is not vendored on a guess.
 			return false, "non-grey item, unknown market value", source or "no_data"
 		end
 		-- A price source that is still reading its prices may yet have one: "no AH
 		-- value" is not known until it answers, so nothing is sold on it meanwhile.
 		if source == "pending" then
 			return false, "AH value loading", source
+		end
+		-- The source that broke may be the one that had the price.
+		if source == "failed" then
+			return false, "price source failed", source
 		end
 		-- A stack is sold for having no auction value only when a price source looked
 		-- and found none. With no source that prices it, nobody looked: kept.
@@ -1562,7 +1502,7 @@ local function CheckAuctionValue(itemData, keepAbove, valuePerSlot)
 	-- The keep-above value is compared with the profit over vendoring once the AH
 	-- cut, the vendor price given up, and the play time (and postage) to get the
 	-- listing sold are paid. See MarketEngine.GetSaleCost.
-	local saleCost = sessionSettings and sessionSettings.saleCost or JustJunk.MarketEngine.GetSaleCost()
+	local saleCost = JustJunk.MarketEngine.GetSaleCost()
 	local profit = JustJunk.MarketEngine.GetAuctionProfit(auctionPrice * count,
 		(itemData.vendorPrice or 0) * count, saleCost) / count
 
@@ -1592,46 +1532,13 @@ local function CheckRecipeKnown(itemData)
 end
 
 ----------------------------------------------------------------------
--- Simplified Item Type Evaluation
+-- Item Type Evaluation
 ----------------------------------------------------------------------
 
 local function GetMerchantSetting(key, defaultValue)
 	local value = JustJunk.ConfigModule.Get("merchant", key)
 	if value == nil then return defaultValue end
 	return value
-end
-
--- Per-category {enabled, maxQuality, keepAbove}; the single home for the default
--- quality (4) and threshold (0) values.
-local function BuildCategorySettings(rule)
-	return {
-		enabled = GetMerchantSetting(rule.enableKey, true),
-		maxQuality = GetMerchantSetting(rule.qualityKey, 4),
-		keepAbove = GetMerchantSetting(rule.thresholdKey, 0),
-	}
-end
-
-local CATEGORY_RULES
-
-local function BuildSessionSettings()
-	local settings = {
-		preferredPricingSource = GetMerchantSetting("preferredPricingSource", "auto"),
-		sellGreyJunk = GetMerchantSetting("sellGreyJunk", true),
-		usePawnUpgradeCheck = GetMerchantSetting("usePawnUpgradeCheck", false),
-		keepGreensForDisenchanting = GetMerchantSetting("keepGreensForDisenchanting", true),
-		keepCraftingMaterials = GetMerchantSetting("keepCraftingMaterials", true),
-		levelingMaterialsOnly = GetMerchantSetting("levelingMaterialsOnly", false),
-		forceKeepItems = GetMerchantSetting("forceKeepItems", {}),
-		forceSellItems = GetMerchantSetting("forceSellItems", {}),
-		saleCost = JustJunk.MarketEngine.GetSaleCost(),
-		categories = {}
-	}
-
-	for categoryName, rule in pairs(CATEGORY_RULES) do
-		settings.categories[categoryName] = BuildCategorySettings(rule)
-	end
-
-	return settings
 end
 
 local function CheckMaxQuality(itemData, maxQuality)
@@ -1642,56 +1549,43 @@ local function CheckMaxQuality(itemData, maxQuality)
 	return true
 end
 
-CATEGORY_RULES = {
+local CATEGORY_RULES = {
 	gear = {
-		categoryName = "gear",
 		enableKey = "enableGear",
 		disabledReason = "gear selling disabled",
 		qualityKey = "maxGearQuality",
 		thresholdKey = "gearKeepAbove",
 		preChecks = {CheckItemLevel},
-		passReason = "passed all gear checks",
 	},
 	consumable = {
-		categoryName = "consumable",
 		enableKey = "enableConsumables",
 		disabledReason = "consumable selling disabled",
 		qualityKey = "maxConsumableQuality",
 		thresholdKey = "consumableItemKeepAbove",
 		valuePerSlot = true,
-		passReason = "passed all consumable checks",
 	},
 	tradeGood = {
-		categoryName = "tradeGood",
 		enableKey = "enableTradeGoods",
 		disabledReason = "trade good selling disabled",
 		qualityKey = "maxTradeGoodQuality",
 		thresholdKey = "tradeGoodItemKeepAbove",
 		valuePerSlot = true,
-		passReason = "passed all trade good checks",
 	},
 	recipe = {
-		categoryName = "recipe",
 		enableKey = "enableRecipes",
 		disabledReason = "recipe selling disabled",
 		qualityKey = "maxRecipeQuality",
 		thresholdKey = "recipeKeepAbove",
 		preChecks = {CheckRecipeKnown},
-		passReason = "passed all recipe checks",
 	},
 }
 
 local function EvaluateCategory(itemData, rule)
-	local categorySettings = sessionSettings and sessionSettings.categories and sessionSettings.categories[rule.categoryName]
-	if not categorySettings then
-		categorySettings = BuildCategorySettings(rule)
-	end
-
-	if not categorySettings.enabled then
+	if not GetMerchantSetting(rule.enableKey, true) then
 		return false, rule.disabledReason
 	end
 
-	local qualityOk, qualityReason = CheckMaxQuality(itemData, categorySettings.maxQuality)
+	local qualityOk, qualityReason = CheckMaxQuality(itemData, GetMerchantSetting(rule.qualityKey, 4))
 	if not qualityOk then return false, qualityReason end
 
 	-- A sale is explained by the check that decided it ("not an upgrade", "recipe
@@ -1705,7 +1599,7 @@ local function EvaluateCategory(itemData, rule)
 		end
 	end
 
-	local keepAbove = categorySettings.keepAbove
+	local keepAbove = GetMerchantSetting(rule.thresholdKey, 0)
 	if IsOutgrownConsumable(itemData) then
 		keepAbove = keepAbove * OUTGROWN_KEEP_ABOVE_FACTOR
 		decidingReason = decidingReason or "outgrown consumable"
@@ -1715,17 +1609,15 @@ local function EvaluateCategory(itemData, rule)
 	-- The source goes back with a keep too: GetStaleAuctionValue reads it.
 	if not shouldSell then return false, reason, source end
 
-	return true, decidingReason or reason or rule.passReason, source
+	return true, decidingReason or reason, source
 end
 
 local CLASS_TO_CATEGORY = {
 	[JustJunk.ITEM_CLASS.ARMOR] = "gear",
 	[JustJunk.ITEM_CLASS.WEAPON] = "gear",
 	[JustJunk.ITEM_CLASS.CONSUMABLE] = "consumable",
-	[JustJunk.ITEM_CLASS.CONTAINER] = "consumable",
 	[JustJunk.ITEM_CLASS.GEM] = "consumable",
 	[JustJunk.ITEM_CLASS.TRADEGOOD] = "tradeGood",
-	[JustJunk.ITEM_CLASS.REAGENT] = "tradeGood",
 	[JustJunk.ITEM_CLASS.ITEM_ENHANCEMENT] = "tradeGood",
 	[JustJunk.ITEM_CLASS.RECIPE] = "recipe",
 }
@@ -1867,25 +1759,11 @@ end
 function JustJunk.ItemEngine.GetEquippedItemLevelForSlot(itemData)
 	if not itemData or not itemData.itemLink then return nil end
 
-	local equipSlot = itemData.equipSlot or JustJunk.Utils.GetEquipSlotForItem(itemData.itemLink)
-	if not equipSlot then return nil end
-	
-	local slots = EQUIPMENT_SLOT_MAP[equipSlot]
+	local slots = EQUIPMENT_SLOT_MAP[itemData.equipSlot]
 	if not slots then return nil end
-	
-	-- Handle single slots
-	if type(slots) == "number" then
-		local itemLink = GetInventoryItemLink("player", slots)
-		if itemLink then
-			local location = ItemLocation:CreateFromEquipmentSlot(slots)
-			if location and location:IsValid() then
-				return C_Item.GetCurrentItemLevel(location)
-			end
-		end
-		return nil
-	end
-	
-	-- Handle multiple slots (rings, trinkets, one-hand weapons) - return lowest level
+	if type(slots) == "number" then slots = { slots } end
+
+	-- Rings, trinkets and one-hand weapons have two slots: the lower one counts.
 	local lowestLevel = nil
 	for _, slotID in ipairs(slots) do
 		local itemLink = GetInventoryItemLink("player", slotID)
@@ -1912,13 +1790,8 @@ local SLOT_DECISION_PROFILES = {
 	marker = {
 		checkProtectedBag = true,
 		greyFastPath = true,
-		allowUncachedGreyFallback = true,
 	},
-	session = {
-		checkProtectedBag = false,
-		greyFastPath = false,
-		allowUncachedGreyFallback = false,
-	},
+	session = {},  -- protected bags are skipped before a slot is evaluated
 	loot = {
 		checkProtectedBag = true,
 		forLoot = true,
@@ -1955,7 +1828,7 @@ local function HasTradeTimer(bag, slot)
 	return ok and lines ~= nil and #lines > 0
 end
 
-local function EvaluateBagSlotDecision(bag, slot, slotInfo, options)
+local function DecideBagSlot(bag, slot, slotInfo, options)
 	if not bag or not slot then return false, "invalid slot", nil, nil end
 
 	options = options or {}
@@ -2003,9 +1876,6 @@ local function EvaluateBagSlotDecision(bag, slot, slotInfo, options)
 
 	local itemData = CreateItemData(bag, slot, slotInfo, options.forLoot)
 	if not itemData then
-		if options.allowUncachedGreyFallback and ShouldSellGreys() and slotInfo.quality == 0 and not slotInfo.hasNoValue then
-			return true, "grey fallback (uncached item info)", "grey_fallback", nil
-		end
 		return false, "item info unavailable", nil, nil
 	end
 
@@ -2042,44 +1912,30 @@ local function EvaluateBagSlotDecision(bag, slot, slotInfo, options)
 	return shouldSell == true, reason, priceSource, itemData
 end
 
-local function ShouldLogKeepReason(reason)
-	return reason and (reason:find("AH") or reason:find("upgrade") or reason:find("set") or reason:find("known") or reason:find("manual") or reason:find("always") or reason:find("quest") or reason:find("refundable") or reason:find("tradeable"))
+-- Everything that decides about a bag slot goes through here. An error, ours or another
+-- addon's, keeps the item and lets the rest of the bags be judged. The first one is handed to
+-- the game's error handler, so a break after an update is noticed.
+local decisionErrorReported = false
+local function EvaluateBagSlotDecision(...)
+	local ok, shouldSell, reason, priceSource, itemData = pcall(DecideBagSlot, ...)
+	if ok then return shouldSell, reason, priceSource, itemData end
+	if not decisionErrorReported then
+		decisionErrorReported = true
+		geterrorhandler()(shouldSell)
+	end
+	return false, "decision failed", nil, nil
 end
 
-local function AdvanceSessionSlot(sessionKey)
-	soldThisSession[sessionKey] = true
+-- Moves the scan on from this slot unless its sale is to be tried again. Returns whether
+-- something was sold or tried, then whether the slot was locked.
+local function ProcessSellSessionSlot(bag, slot)
 	sessionScanIndex = sessionScanIndex + 1
-end
-
-local function ProcessSellSessionSlot(slotData)
-	if not slotData then
-		sessionScanIndex = sessionScanIndex + 1
-		return false, false
-	end
-
-	local bag = slotData.bag
-	local slot = slotData.slot
-	if not bag or not slot then
-		sessionScanIndex = sessionScanIndex + 1
-		return false, false
-	end
-
-	if sessionProtectedBags and sessionProtectedBags[bag] then
-		sessionScanIndex = sessionScanIndex + 1
-		return false, false
-	end
 
 	local sessionKey = GetSessionSlotKey(bag, slot)
-	if soldThisSession[sessionKey] then
-		sessionScanIndex = sessionScanIndex + 1
-		return false, false
-	end
+	if soldThisSession[sessionKey] or JustJunk.Utils.IsBagProtected(bag) then return false, false end
 
 	local slotInfo = C_Container.GetContainerItemInfo(bag, slot)
-	if slotInfo and slotInfo.isLocked then
-		sessionScanIndex = sessionScanIndex + 1
-		return false, true
-	end
+	if slotInfo and slotInfo.isLocked then return false, true end
 
 	local shouldSell, reason, priceSource, itemData = EvaluateBagSlotDecision(
 		bag,
@@ -2089,21 +1945,18 @@ local function ProcessSellSessionSlot(slotData)
 	)
 
 	if not shouldSell then
-		-- Uncached item-info paths should be revisited in future scans.
-		if reason == "item info unavailable" then
-			sessionScanIndex = sessionScanIndex + 1
-			return false, false
-		end
+		-- Uncached item info may have arrived by the next scan.
+		if reason == "item info unavailable" then return false, false end
 
-		AdvanceSessionSlot(sessionKey)
-		if ShouldLogKeepReason(reason) and itemData and itemData.itemLink then
-			JustJunk.Utils.Debug("Item", string.format("KEEP %s: %s", itemData.itemLink, reason))
+		soldThisSession[sessionKey] = true
+		if slotInfo and slotInfo.hyperlink then
+			JustJunk.Utils.Debug("Item", string.format("KEEP %s: %s", slotInfo.hyperlink, reason))
 		end
 		return false, false
 	end
 
-	local preInfo = C_Container.GetContainerItemInfo(bag, slot)
-	local preItemID = preInfo and preInfo.itemID
+	-- A manual sell override is decided without item data; the sale report needs it.
+	itemData = itemData or JustJunk.Utils.SafeCall(CreateItemData, bag, slot, slotInfo)
 
 	local used = pcall(C_Container.UseContainerItem, bag, slot)
 	if CursorHasItem and CursorHasItem() then ClearCursor() end
@@ -2112,8 +1965,8 @@ local function ProcessSellSessionSlot(slotData)
 		local postInfo = C_Container.GetContainerItemInfo(bag, slot)
 		local postItemID = postInfo and postInfo.itemID
 
-		if postItemID ~= preItemID then
-			AdvanceSessionSlot(sessionKey)
+		if postItemID ~= slotInfo.itemID then
+			soldThisSession[sessionKey] = true
 			sellRetryCounts[sessionKey] = nil
 			consecutiveSellFailures = 0
 			if itemData then
@@ -2126,25 +1979,18 @@ local function ProcessSellSessionSlot(slotData)
 
 	sellRetryCounts[sessionKey] = (sellRetryCounts[sessionKey] or 0) + 1
 	if sellRetryCounts[sessionKey] >= MAX_UNCONFIRMED_SELL_RETRIES then
-		AdvanceSessionSlot(sessionKey)
+		soldThisSession[sessionKey] = true
 		consecutiveSellFailures = consecutiveSellFailures + 1
 		if consecutiveSellFailures >= MAX_CONSECUTIVE_SELL_FAILURES then
 			sellSessionAborted = true
 			JustJunk.Utils.Debug("Item", "Stopping sell pass: this vendor refused several items in a row")
 		end
-		if itemData and itemData.itemLink then
-			JustJunk.Utils.Debug("Item", string.format("SKIP %s: sell unconfirmed after retries", itemData.itemLink))
-		else
-			JustJunk.Utils.Debug("Item", string.format("SKIP bag %d slot %d: sell unconfirmed after retries", bag, slot))
-		end
+		JustJunk.Utils.Debug("Item", string.format("SKIP %s: sell unconfirmed after retries", tostring(slotInfo.hyperlink)))
 		return false, false
 	end
 
-	if itemData and itemData.itemLink then
-		JustJunk.Utils.Debug("Item", string.format("RETRY %s: sell not confirmed", itemData.itemLink))
-	else
-		JustJunk.Utils.Debug("Item", string.format("RETRY bag %d slot %d: sell not confirmed", bag, slot))
-	end
+	JustJunk.Utils.Debug("Item", string.format("RETRY %s: sell not confirmed", tostring(slotInfo.hyperlink)))
+	sessionScanIndex = sessionScanIndex - 1
 	return true, false
 end
 
@@ -2156,13 +2002,10 @@ function JustJunk.ItemEngine.SellNextItem()
 	if not sessionSlots then
 		sessionSlots = BuildSessionSlotList()
 	end
-	if not sessionProtectedBags then
-		sessionProtectedBags = BuildSessionProtectedBags()
-	end
 
 	while not sellSessionAborted and sessionScanIndex <= #sessionSlots do
 		local slotData = sessionSlots[sessionScanIndex]
-		local soldOrRetried, encounteredLocked = ProcessSellSessionSlot(slotData)
+		local soldOrRetried, encounteredLocked = ProcessSellSessionSlot(slotData.bag, slotData.slot)
 		if encounteredLocked then
 			hasLockedItems = true
 		end
@@ -2189,11 +2032,8 @@ function JustJunk.ItemEngine.ResetSellSession()
 	lockedRescans = 0
 	consecutiveSellFailures = 0
 	sellSessionAborted = false
-	averageItemLevel = nil
-	sessionSettings = BuildSessionSettings()
 	sessionSlots = BuildSessionSlotList()
 	sessionScanIndex = 1
-	sessionProtectedBags = BuildSessionProtectedBags()
 	sessionReport = NewSessionReport()
 end
 
@@ -2272,11 +2112,6 @@ function JustJunk.ItemEngine.SellGreyJunkNatively()
 	return true
 end
 
-function JustJunk.ItemEngine.RefreshSessionSettings()
-	sessionSettings = BuildSessionSettings()
-	sessionProtectedBags = BuildSessionProtectedBags()
-end
-
 -- This character's professions that have materials to keep, plus Cooking (and
 -- First Aid on WoW Forever), which anyone can learn: skillLine -> name.
 function JustJunk.ItemEngine.GetMaterialProfessions()
@@ -2316,17 +2151,19 @@ end
 
 function JustJunk.ItemEngine.GetBagSlotDecision(bag, slot)
 	local shouldSell, reason, source, itemData = EvaluateBagSlotDecision(bag, slot, nil, SLOT_DECISION_PROFILES.marker)
-	if not itemData and bag and slot then itemData = CreateItemData(bag, slot, nil, true) end
+	if not itemData and bag and slot then itemData = JustJunk.Utils.SafeCall(CreateItemData, bag, slot, nil, true) end
 	return shouldSell == true, reason, source, itemData
+end
+
+-- Whether an item of this bind type can be sold on the auction house until it binds.
+local function IsTradeableBind(bindType)
+	return bindType == JustJunk.BIND_TYPE.NONE or bindType == JustJunk.BIND_TYPE.EQUIP
+		or bindType == JustJunk.BIND_TYPE.USE
 end
 
 local function GetDiscardValue(itemData, preferred)
 	local marketPrice = 0
-	local tradeable = not itemData.isSoulbound and (
-		itemData.bindType == JustJunk.BIND_TYPE.NONE
-		or itemData.bindType == JustJunk.BIND_TYPE.EQUIP
-		or itemData.bindType == JustJunk.BIND_TYPE.USE
-	)
+	local tradeable = not itemData.isSoulbound and IsTradeableBind(itemData.bindType)
 	-- Grey AH listings are asking prices, not reliable resale value.
 	if tradeable and itemData.quality ~= 0 then
 		marketPrice = JustJunk.MarketEngine.GetPrice(itemData.itemLink, preferred)
@@ -2353,8 +2190,7 @@ function JustJunk.ItemEngine.GetLootPriority(itemLink, lootCount, isQuestItem, q
 	local quest = isQuestItem or (type(questID) == "number" and questID > 0)
 		or classID == JustJunk.ITEM_CLASS.QUESTITEM or bindType == JustJunk.BIND_TYPE.QUEST
 	local marketPrice = 0
-	if quality and quality ~= 0 and (bindType == JustJunk.BIND_TYPE.NONE
-		or bindType == JustJunk.BIND_TYPE.EQUIP or bindType == JustJunk.BIND_TYPE.USE) then
+	if quality and quality ~= 0 and IsTradeableBind(bindType) then
 		marketPrice = JustJunk.MarketEngine.GetPrice(itemLink, JustJunk.ConfigModule.Get("merchant", "preferredPricingSource"))
 	end
 	return quest and true or false, math.max(vendorPrice or 0, marketPrice) * (lootCount or 1)
@@ -2369,23 +2205,29 @@ function JustJunk.ItemEngine.GetFreeGeneralSlots()
 	return total
 end
 
-function JustJunk.ItemEngine.FindLowestValueJunkForRoom()
-	if JustJunk.ItemEngine.GetFreeGeneralSlots() > 0 then return nil end
+-- The cheapest item the profile allows to go, worth less than belowValue when one is given.
+-- Only general-purpose bags: a slot there is the only kind sure to accept any loot.
+local function FindLowestCandidate(profile, belowValue)
 	local preferred = JustJunk.ConfigModule.Get("merchant", "preferredPricingSource")
 	local lowest
 	for bag, slot in JustJunk.Utils.IterateBagSlots() do
 		local _, family = C_Container.GetContainerNumFreeSlots(bag)
 		if family == 0 then
-			local eligible, _, _, itemData = EvaluateBagSlotDecision(bag, slot, nil, SLOT_DECISION_PROFILES.loot)
+			local eligible, _, _, itemData = EvaluateBagSlotDecision(bag, slot, nil, profile)
 			if eligible and itemData then
 				local value, knownValue = GetDiscardValue(itemData, preferred)
-				if knownValue and (not lowest or value < lowest.value) then
+				if knownValue and (not belowValue or value < belowValue) and (not lowest or value < lowest.value) then
 					lowest = CreateDiscardCandidate(itemData, value)
 				end
 			end
 		end
 	end
 	return lowest
+end
+
+function JustJunk.ItemEngine.FindLowestValueJunkForRoom()
+	if JustJunk.ItemEngine.GetFreeGeneralSlots() > 0 then return nil end
+	return FindLowestCandidate(SLOT_DECISION_PROFILES.loot)
 end
 
 -- Why FindLowestValueJunkForLoot found nothing to destroy when there was room all along.
@@ -2404,41 +2246,24 @@ function JustJunk.ItemEngine.FindLowestValueJunkForLoot(itemLink, lootCount, isQ
 		return nil, "loot requires more than one free slot"
 	end
 
-	local preferred = JustJunk.ConfigModule.Get("merchant", "preferredPricingSource")
 	local lootMarketPrice = 0
-	if lootQuality ~= 0 and (bindType == JustJunk.BIND_TYPE.NONE or bindType == JustJunk.BIND_TYPE.EQUIP
-		or bindType == JustJunk.BIND_TYPE.USE) then
-		lootMarketPrice = JustJunk.MarketEngine.GetPrice(itemLink, preferred)
+	if lootQuality ~= 0 and IsTradeableBind(bindType) then
+		lootMarketPrice = JustJunk.MarketEngine.GetPrice(itemLink, JustJunk.ConfigModule.Get("merchant", "preferredPricingSource"))
 	end
 	local lootValue = math.max(lootVendorPrice, lootMarketPrice) * lootCount
-	local lowest = nil
-	local generalBags = {}
 
-	-- Only a general-purpose slot is guaranteed to accept the pending loot.
-	for _, bag in ipairs(JustJunk.Utils.GetAllBagIDs()) do
-		local free, family = C_Container.GetContainerNumFreeSlots(bag)
-		generalBags[bag] = family == 0
-		if family == 0 and free and free > 0 then
-			return nil, JustJunk.ItemEngine.FREE_SLOT_REASON
-		end
+	if JustJunk.ItemEngine.GetFreeGeneralSlots() > 0 then return nil, JustJunk.ItemEngine.FREE_SLOT_REASON end
+
+	local lowest
+	if isQuestLoot then
+		lowest = FindLowestCandidate(SLOT_DECISION_PROFILES.questLoot)
+	else
+		lowest = FindLowestCandidate(SLOT_DECISION_PROFILES.loot, lootValue)
 	end
-
-	for bag, slot in JustJunk.Utils.IterateBagSlots() do
-		if generalBags[bag] then
-			local shouldDiscard, _, _, itemData = EvaluateBagSlotDecision(
-				bag, slot, nil, isQuestLoot and SLOT_DECISION_PROFILES.questLoot or SLOT_DECISION_PROFILES.loot
-			)
-			if shouldDiscard and itemData then
-				local value, knownValue = GetDiscardValue(itemData, preferred)
-				if knownValue and (isQuestLoot or value < lootValue) and (not lowest or value < lowest.value) then
-					lowest = CreateDiscardCandidate(itemData, value)
-					lowest.lootValue = lootValue
-				end
-			end
-		end
+	if lowest then
+		lowest.lootValue = lootValue
+		return lowest, isQuestLoot and "quest loot replacement found" or "lower-value junk found"
 	end
-
-	if lowest then return lowest, isQuestLoot and "quest loot replacement found" or "lower-value junk found" end
 	return nil, isQuestLoot and "no safely priced unprotected non-quest item" or "no safely priced lower-value junk"
 end
 
@@ -2486,14 +2311,8 @@ end
 -- Public API
 ----------------------------------------------------------------------
 
-function JustJunk.ItemEngine.OnEquipmentChanged()
-	averageItemLevel = nil
-end
-
 function JustJunk.ItemEngine.Initialize()
-	-- Invalidate cached lookups on the events that change their answers: a skill
-	-- change re-decides trade-good valuation; a set change re-decides which items
-	-- are equipment-set protected.
+	-- Invalidate cached lookups on the events that change their answers.
 	local invalidationFrame = CreateFrame("Frame")
 	invalidationFrame:RegisterEvent("SKILL_LINES_CHANGED")
 	invalidationFrame:RegisterEvent("EQUIPMENT_SETS_CHANGED")
@@ -2523,12 +2342,7 @@ function JustJunk.ItemEngine.Initialize()
 			equipmentSetItemIDs = nil
 		elseif event:find("^TRADE_SKILL") or event == "NEW_RECIPE_LEARNED" then
 			-- The list updates in bursts while the window fills; scan once it settles.
-			if professionScanTimer then professionScanTimer:Cancel() end
-			professionScanTimer = C_Timer.NewTimer(PROFESSION_SCAN_DELAY, function()
-				professionScanTimer = nil
-				local ok, err = pcall(ScanProfessionWindow)
-				if not ok then JustJunk.Utils.Debug("Item", "Profession scan failed: " .. tostring(err)) end
-			end)
+			JustJunk.Utils.ScheduleOnce("jj_profession_scan", PROFESSION_SCAN_DELAY, ScanProfessionWindow)
 		else
 			questNeeds = nil
 			-- Accepting or abandoning a quest changes what is protected without a

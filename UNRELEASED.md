@@ -12,6 +12,15 @@
 - Buff food counts apart from regular food, and buff food for each stat apart from the others, so you keep your best of each: a low speed or stamina food you keep for its buff is not sold for being lower level than buff food for another stat.
 - The level rule never touches crafting materials, or consumables that any of your characters' recipes use.
 
+- When a price addon or the combat helper breaks after an update, the items JustJunk can no longer judge are kept instead of sold (the tooltip shows `keep (couldn't check)`), and the rest of your bags is still handled. If QuestieDB breaks, items named in your quest log are still kept. `/jj status` now tells a price addon that isn't installed from one whose prices JustJunk can't read.
+- Items you marked to always sell now count in the sale summary.
+- `/jj inspect pricing` uses your Preferred Pricing Source, as the selling rules do.
+- Turning JustJunk off and on again after a buyback no longer leaves the next merchant visit without automatic selling.
+- If another addon hides the cleanup confirmation, `/jj cleanup` and Make Room keep working.
+- Closing the bank while junk is being pulled now tells you how many items were pulled.
+
 ### Settings
 
+- Switching, copying or resetting a profile takes effect at once: keep and sell lists, bag coins, the minimap button and debug mode follow the new profile, and a sale in progress stops if the new profile has selling off.
+- Bag coins disappear when JustJunk is turned off.
 - **Show Advanced Settings** now sits above the tabs, apart from the settings it reveals.

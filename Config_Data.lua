@@ -1,6 +1,5 @@
 ----------------------------------------------------------------------
 -- Config_Data.lua - Configuration Tables and Defaults
--- Author: wealdly | Version: 1.0.0
 ----------------------------------------------------------------------
 
 local addonName, JustJunk = ...
@@ -18,48 +17,46 @@ JustJunk.IS_FOREVER = IS_FOREVER
 ----------------------------------------------------------------------
 
 JustJunk.ConfigData.CATEGORY_CONFIGS = {
-	selling = {
-		{
-			key = "Gear",
-			name = "Gear",
-			enableKey = "enableGear",
-			qualityKey = "maxGearQuality",
-			thresholdKey = "gearKeepAbove",
-			desc = IS_FOREVER
-				and "Sell confirmed non-upgrades using the shared class/role scorer. Missing or uncertain scores keep gear."
-				or "Sell low-value gear (protected by item level), and armor of a type your class can't use.",
-			thresholdDesc = "Keep gear whose AH profit per sale, after the AH cut, vendor price and Auction Logistics costs, is above this.",
-		},
-		{
-			key = "Consumables",
-			name = "Consumables",
-			enableKey = "enableConsumables",
-			qualityKey = "maxConsumableQuality",
-			thresholdKey = "consumableItemKeepAbove",
-			perItem = true,
-			desc = "Sell low-value consumables and related items.",
-			thresholdDesc = "Keep consumables whose AH profit per item, after the AH cut, vendor price and Auction Logistics costs (shared over the stack), is above this, and whose slot makes what a full stack (up to 20) would. Ones you have outgrown (required level 10 or more below yours, with a better one of the same type in your bags) need four times as much. Your best food, drink, bandage and potion of each type is always kept, every stack of it. Consumables your price addon has no price for are sold; with no price addon for them, they are kept.",
-		},
-		{
-			key = "TradeGoods",
-			name = "Trade Goods",
-			enableKey = "enableTradeGoods",
-			qualityKey = "maxTradeGoodQuality",
-			thresholdKey = "tradeGoodItemKeepAbove",
-			perItem = true,
-			desc = "Sell low-value trade goods and reagents.",
-			thresholdDesc = "Keep trade goods whose AH profit per item, after the AH cut, vendor price and Auction Logistics costs, is above this, and whose slot makes what a full stack (up to 20) would. The costs of a listing, and the slot's worth, are shared over a full stack for materials you can gather or craft (they build back up), and over only the units you carry for others. Trade goods your price addon has no price for are sold; with no price addon for them, they are kept.",
-		},
-		{
-			key = "Recipes",
-			name = "Recipes",
-			enableKey = "enableRecipes",
-			qualityKey = "maxRecipeQuality",
-			thresholdKey = "recipeKeepAbove",
-			desc = "Sell recipes you already know.",
-			thresholdDesc = "Keep recipes whose AH profit per sale, after the AH cut, vendor price and Auction Logistics costs, is above this.",
-		},
-	}
+	{
+		key = "Gear",
+		name = "Gear",
+		enableKey = "enableGear",
+		qualityKey = "maxGearQuality",
+		thresholdKey = "gearKeepAbove",
+		desc = IS_FOREVER
+			and "Sell confirmed non-upgrades using the shared class/role scorer. Missing or uncertain scores keep gear."
+			or "Sell low-value gear (protected by item level), and armor of a type your class can't use.",
+		thresholdDesc = "Keep gear whose AH profit per sale, after the AH cut, vendor price and Auction Logistics costs, is above this.",
+	},
+	{
+		key = "Consumables",
+		name = "Consumables",
+		enableKey = "enableConsumables",
+		qualityKey = "maxConsumableQuality",
+		thresholdKey = "consumableItemKeepAbove",
+		perItem = true,
+		desc = "Sell low-value consumables and related items.",
+		thresholdDesc = "Keep consumables whose AH profit per item, after the AH cut, vendor price and Auction Logistics costs (shared over the stack), is above this, and whose slot makes what a full stack (up to 20) would. Ones you have outgrown (required level 10 or more below yours, with a better one of the same type in your bags) need four times as much. Your best food, drink, bandage and potion of each type is always kept, every stack of it. Consumables your price addon has no price for are sold; with no price addon for them, they are kept.",
+	},
+	{
+		key = "TradeGoods",
+		name = "Trade Goods",
+		enableKey = "enableTradeGoods",
+		qualityKey = "maxTradeGoodQuality",
+		thresholdKey = "tradeGoodItemKeepAbove",
+		perItem = true,
+		desc = "Sell low-value trade goods and reagents.",
+		thresholdDesc = "Keep trade goods whose AH profit per item, after the AH cut, vendor price and Auction Logistics costs, is above this, and whose slot makes what a full stack (up to 20) would. The costs of a listing, and the slot's worth, are shared over a full stack for materials you can gather or craft (they build back up), and over only the units you carry for others. Trade goods your price addon has no price for are sold; with no price addon for them, they are kept.",
+	},
+	{
+		key = "Recipes",
+		name = "Recipes",
+		enableKey = "enableRecipes",
+		qualityKey = "maxRecipeQuality",
+		thresholdKey = "recipeKeepAbove",
+		desc = "Sell recipes you already know.",
+		thresholdDesc = "Keep recipes whose AH profit per sale, after the AH cut, vendor price and Auction Logistics costs, is above this.",
+	},
 }
 
 ----------------------------------------------------------------------
@@ -110,21 +107,12 @@ JustJunk.ConfigData.defaults = {
 			-- materials a recipe (learned or not) can still give skill for.
 			levelingMaterialsOnly = false,
 
-			-- Per category: enable, highest quality eligible to sell, and the
-			-- AH profit above which the item is kept (in copper; see Auction
-			-- logistics below). Gear and recipes are judged per sale. Forever values
-			-- are tuned to what a leveling character actually posts (Nov 2026 posting
-			-- history): belts, shirts and bracers clearing 25-75c after the AH cut and
-			-- vendor price. With a listing costing about 39c of time (25s/hour below),
-			-- these keep those and vendor the pieces that clear only a few copper.
-			-- Consumables and trade goods are judged per item, the listing's costs
-			-- shared over the stack, so one value suits any stack size: a stack is
-			-- kept when each item clears 50c on Forever (Copper Ore at 1s does), and
-			-- the slot clears what a full stack of up to 20 would (SLOT_WORTH_UNITS),
-			-- so a lone item or a few do not hold a slot. The Retail values are the
-			-- old per-stack ones (20g, 50g) divided by 200; they match the old rule
-			-- for 200 held, are stricter for more (trade goods stack to 1000 there)
-			-- and looser for fewer.
+			-- Per category: enable, highest quality eligible to sell, and the AH profit
+			-- (copper) above which the item is kept. Gear and recipes are judged per
+			-- sale; consumables and trade goods per item, so one value suits any stack
+			-- size, and the slot must also clear what a full stack of up to 20 would
+			-- (SLOT_WORTH_UNITS). Forever values fit what a leveling character actually
+			-- posts (Nov 2026 posting history).
 			enableGear = true,
 			maxGearQuality = 4,
 			gearKeepAbove = IS_FOREVER and 20 or 7500000, -- 20c / 750g

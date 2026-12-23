@@ -1,6 +1,5 @@
 ----------------------------------------------------------------------
 -- Config_UI.lua - Option Builders and UI Sections
--- Author: wealdly | Version: 1.0.0
 ----------------------------------------------------------------------
 
 local addonName, JustJunk = ...
@@ -10,8 +9,7 @@ JustJunk.ConfigUI = JustJunk.ConfigUI or {}
 -- Local References
 ----------------------------------------------------------------------
 
-local CF = JustJunk.ConfigData or {}
-local CATEGORY_CONFIGS = CF.CATEGORY_CONFIGS or {}
+local CATEGORY_CONFIGS = JustJunk.ConfigData.CATEGORY_CONFIGS
 
 -- Direct config access helpers
 local function Get(module, key)
@@ -22,6 +20,13 @@ local function Set(module, key)
 	return function(info, value)
 		JustJunk.ConfigModule.Set(module, key, value)
 	end
+end
+
+-- Makes widget read and write one setting.
+local function Bind(module, key, widget)
+	widget.get = function() return Get(module, key) end
+	widget.set = Set(module, key)
+	return widget
 end
 
 ----------------------------------------------------------------------
@@ -61,26 +66,22 @@ local function GoldRange(key, name, desc, order, max, softMax, step)
 end
 
 -- The three per-category sell knobs (enable / quality cap / keep-above).
--- Shared by the generated category groups and the bespoke Gear group.
+-- Shared by every category box.
 local function CategoryArgs(config)
 	return {
-		[config.enableKey] = {
+		[config.enableKey] = Bind("merchant", config.enableKey, {
 			type = "toggle",
 			name = "Enable",
 			desc = config.desc,
 			order = 1,
-			get = function() return Get("merchant", config.enableKey) end,
-			set = Set("merchant", config.enableKey),
-		},
-		[config.qualityKey] = {
+		}),
+		[config.qualityKey] = Bind("merchant", config.qualityKey, {
 			type = "select",
 			name = "Max Quality",
 			desc = "Highest quality allowed for selling.",
 			order = 2,
 			values = CreateQualityValues(),
-			get = function() return Get("merchant", config.qualityKey) end,
-			set = Set("merchant", config.qualityKey),
-		},
+		}),
 		[config.thresholdKey] = config.perItem
 			-- A price per item is a small sum: Forever up to 5s by default, Retail in silver steps.
 			and GoldRange(config.thresholdKey, "Keep if AH Profit per Item Above (Gold)", config.thresholdDesc,
@@ -90,44 +91,20 @@ local function CategoryArgs(config)
 	}
 end
 
--- One inline group per category, skipping Gear (built bespoke with its
--- protection controls). Ordered after the Gear group.
-local function GenerateCategoryOptions(configs)
-	local args = {}
-	local order = 30
-
-	for _, config in ipairs(configs) do
-		if config.key ~= "Gear" then
-			args[config.key:lower()] = {
-				type = "group",
-				name = config.name or config.key,
-				inline = true,
-				order = order,
-				args = CategoryArgs(config),
-			}
-			order = order + 1
-		end
-	end
-
-	return args
-end
-
 -- Gear merges its sell knobs with the item-level / Pawn / disenchanting
 -- protections so the whole "how do I handle gear" story lives in one box.
 local function CreateGearOptions(config)
 	local args = CategoryArgs(config)
 
-	args.gearSafetyPercent = {
+	args.gearSafetyPercent = Bind("merchant", "gearSafetyPercent", {
 		type = "range",
 		name = "Gear Safety Margin (%)",
 		desc = "Keep gear within this percent of the item level you have equipped in that slot (or your average item level when the slot is empty).",
 		min = 0, max = 30, step = 1,
 		order = 4,
 		hidden = JustJunk.IS_FOREVER,
-		get = function() return Get("merchant", "gearSafetyPercent") end,
-		set = Set("merchant", "gearSafetyPercent"),
-	}
-	args.usePawnUpgradeCheck = {
+	})
+	args.usePawnUpgradeCheck = Bind("merchant", "usePawnUpgradeCheck", {
 		type = "toggle",
 		name = "Sell Non-upgrades (Pawn)",
 		desc = "When Pawn is installed with an active scale, also sell gear inside the item-level safety margin that Pawn says is not an upgrade for anything you have equipped, even at a higher item level. Gear worth more than your keep-above threshold on the auction house is still protected. Off by default. Has no effect without Pawn. (Armor of a type your class can't use is sold regardless of this setting.)",
@@ -135,9 +112,7 @@ local function CreateGearOptions(config)
 		order = 5,
 		hidden = JustJunk.IS_FOREVER,
 		disabled = function() return not rawget(_G, "PawnIsInitialized") end,
-		get = function() return Get("merchant", "usePawnUpgradeCheck") == true end,
-		set = Set("merchant", "usePawnUpgradeCheck"),
-	}
+	})
 	args.foreverScoring = {
 		type = "description",
 		name = "Gear uses the shared class/role stat score, not item level. Set your role in the gear advisor. "
@@ -147,19 +122,17 @@ local function CreateGearOptions(config)
 		order = 4,
 		hidden = not JustJunk.IS_FOREVER,
 	}
-	args.keepGreensForDisenchanting = {
+	args.keepGreensForDisenchanting = Bind("merchant", "keepGreensForDisenchanting", {
 		type = "toggle",
 		name = "Keep Greens for Disenchanting",
 		desc = "If you are an enchanter, keep disenchantable green, blue and epic armor and weapons (soulbound included) instead of selling them. The tooltip shows when disenchanting one can still raise your Enchanting skill; otherwise it is kept for its materials. Shirts, tabards and enchanter-made wands don't disenchant and are judged normally. On by default.",
 		width = "full",
 		order = 8,
-		get = function() return Get("merchant", "keepGreensForDisenchanting") ~= false end,
-		set = Set("merchant", "keepGreensForDisenchanting"),
-	}
+	})
 
 	return {
 		type = "group",
-		name = config.name or "Gear",
+		name = config.name,
 		inline = true,
 		order = 20,
 		args = args,
@@ -277,22 +250,18 @@ function JustJunk.ConfigUI.CreateGeneralOptions()
 				inline = true,
 				order = 1,
 				args = {
-					enabled = {
+					enabled = Bind(nil, "enabled", {
 						type = "toggle",
 						name = "Enable JustJunk",
 						desc = "Enable or disable the entire addon.",
 						order = 1,
-						get = function() return Get(nil, "enabled") end,
-						set = Set(nil, "enabled"),
-					},
-					merchantEnabled = {
+					}),
+					merchantEnabled = Bind("merchant", "enabled", {
 						type = "toggle",
 						name = "Merchant Automation",
 						desc = "Sell and repair automatically when opening a merchant.",
 						order = 2,
-						get = function() return Get("merchant", "enabled") end,
-						set = Set("merchant", "enabled"),
-					},
+					}),
 				},
 			},
 			interface = {
@@ -319,24 +288,22 @@ function JustJunk.ConfigUI.CreateGeneralOptions()
 							end
 						end,
 					},
-					showBankButton = {
+					showBankButton = Bind(nil, "showBankButton", {
 						type = "toggle",
 						name = "Bank Cleanup Button",
-						desc = "Show a 'Pull Junk' button while your bank is open. It moves sell-worthy items out of your bank and warband bank into your bags, ready to vendor. Drag the button to reposition it.",
+						desc = "Show a 'Pull Junk' button while your bank is open. It moves sell-worthy items out of "
+							.. (JustJunk.IS_FOREVER and "your bank" or "your bank and warband bank")
+							.. " into your bags, ready to vendor. Drag the button to reposition it.",
 						order = 2,
-						get = function() return Get(nil, "showBankButton") ~= false end,
-						set = Set(nil, "showBankButton"),
-					},
-					bankPullWarband = {
+					}),
+					bankPullWarband = Bind(nil, "bankPullWarband", {
 						type = "toggle",
 						name = "Include Warband Bank",
 						desc = "When you use Pull Junk, also clean the warband (account) bank, not just this character's bank. Gear and containers there are always left alone; only trade goods, consumables, and grey junk are pulled. Turn this off if you keep another character's crafting materials or storage in the warband bank. On by default.",
 						order = 3,
 						hidden = JustJunk.IS_FOREVER, -- WoW Forever has no warband bank
 						disabled = function() return Get(nil, "showBankButton") == false end,
-						get = function() return Get(nil, "bankPullWarband") ~= false end,
-						set = Set(nil, "bankPullWarband"),
-					},
+					}),
 					sellMarkerStyle = {
 						type = "select",
 						name = "Bag Markers",
@@ -357,12 +324,10 @@ function JustJunk.ConfigUI.CreateGeneralOptions()
 						end,
 						set = Set("merchant", "sellMarkerStyle"),
 					},
-					showDecisionTooltips = {
+					showDecisionTooltips = Bind("merchant", "showDecisionTooltips", {
 						type = "toggle", name = "Item Decision Tooltips", order = 6,
 						desc = "Show whether JustJunk sells a bag item, and why. No line means it keeps the item.",
-						get = function() return Get("merchant", "showDecisionTooltips") ~= false end,
-						set = Set("merchant", "showDecisionTooltips"),
-					},
+					}),
 				},
 			},
 		},
@@ -377,12 +342,10 @@ end
 -- compared with the AH profit left after these costs.
 local function CreateLogisticsOptions()
 	local function NumberRange(key, name, desc, order, min, max, step)
-		return {
+		return Bind("merchant", key, {
 			type = "range", name = name, desc = desc, order = order,
 			min = min, max = max, step = step,
-			get = function() return Get("merchant", key) end,
-			set = Set("merchant", key),
-		}
+		})
 	end
 
 	return {
@@ -396,7 +359,7 @@ local function CreateLogisticsOptions()
 				order = 0,
 				name = string.format("Keep-above values are compared with the AH profit per sale: the price after the %d%% AH cut, minus the vendor price you give up, minus the play time (and postage) it takes to get the item sold. Listings that don't sell cost another posting.", JustJunk.MarketEngine.AH_CUT * 100),
 			},
-			ahLogistics = {
+			ahLogistics = Bind("merchant", "ahLogistics", {
 				type = "select",
 				name = "Getting Items to the AH",
 				desc = "Travel: you go to the auction house yourself. Mail: you mail items to an alt who posts them (adds postage). Already There: you are at the auction house anyway, so only posting time counts.",
@@ -406,9 +369,7 @@ local function CreateLogisticsOptions()
 					mail = "Mail to an AH Alt",
 					atAH = "Already There",
 				},
-				get = function() return Get("merchant", "ahLogistics") end,
-				set = Set("merchant", "ahLogistics"),
-			},
+			}),
 			goldPerHour = GoldRange("goldPerHour", "Your Time (Gold per Hour)",
 				"What an hour of your play time is worth. Higher values vendor more of the cheaper AH items.",
 				2, 1000000, JustJunk.IS_FOREVER and 5 or 50000),
@@ -447,25 +408,21 @@ end
 -- Trade Goods extras: keep your professions' materials, chosen per character.
 -- The main switch sits in the Selling box with the other basics.
 local function AddMaterialOptions(args, sellingArgs)
-	sellingArgs.keepCraftingMaterials = {
+	sellingArgs.keepCraftingMaterials = Bind("merchant", "keepCraftingMaterials", {
 		type = "toggle",
 		name = "Keep Materials for My Professions",
 		desc = "Keep crafting materials your professions use. Open each profession window once so JustJunk learns the reagents of every recipe it lists, learned or not, since a recipe you can still learn will level the profession too. It also keeps the material types each profession crafts with (cloth for Tailoring and, on WoW Forever, First Aid, raw meat and fish for Cooking, herbs for Alchemy, and so on), which covers professions whose window you have not opened yet. Cooking materials (raw meat and fish) are kept even before you learn it, since every character can, and so is cloth for First Aid on WoW Forever. On by default.",
 		width = "full",
 		order = 2.2,
-		get = function() return Get("merchant", "keepCraftingMaterials") ~= false end,
-		set = Set("merchant", "keepCraftingMaterials"),
-	}
-	args.levelingMaterialsOnly = {
+	})
+	args.levelingMaterialsOnly = Bind("merchant", "levelingMaterialsOnly", {
 		type = "toggle",
 		name = "Leveling Mode: Only Materials That Give Skill",
 		desc = "Keep only materials a recipe can still give you skill points for, learned or not, judged against your current skill. Recipes that have turned grey stop counting as you level. Needs each profession window opened once; until then, and for Cooking (and First Aid on WoW Forever) before you learn them, the material types are kept as usual. Off by default.",
 		width = "full",
 		order = 4.5,
 		disabled = function() return Get("merchant", "keepCraftingMaterials") == false end,
-		get = function() return Get("merchant", "levelingMaterialsOnly") == true end,
-		set = Set("merchant", "levelingMaterialsOnly"),
-	}
+	})
 	args.materialProfessions = {
 		type = "multiselect",
 		name = "Keep Materials For (This Character)",
@@ -480,12 +437,9 @@ local function AddMaterialOptions(args, sellingArgs)
 end
 
 function JustJunk.ConfigUI.CreateSellingOptions()
-	local gearConfig
-	for _, config in ipairs(CATEGORY_CONFIGS.selling or {}) do
-		if config.key == "Gear" then
-			gearConfig = config
-			break
-		end
+	local priceSources = { auto = "Auto (Recommended)" }
+	for _, config in ipairs(JustJunk.MarketEngine.SOURCES) do
+		priceSources[config.id] = config.label or config.name
 	end
 
 	local args = {
@@ -495,40 +449,26 @@ function JustJunk.ConfigUI.CreateSellingOptions()
 			inline = true,
 			order = 1,
 			args = {
-				preferredPricingSource = {
+				preferredPricingSource = Bind("merchant", "preferredPricingSource", {
 					type = "select",
 					name = "Preferred Pricing Source",
 					desc = "Price lookup order used for sell decisions. The chosen source is asked first, then the others. A price more than 7 days old gives way to the first newer one in that order.",
 					order = 1,
-					values = {
-						["auto"] = "Auto (Recommended)",
-						["tsm"] = "TSM (TradeSkillMaster)",
-						["auctionator"] = "Auctionator",
-						["oribos"] = "Oribos Exchange",
-						["oneforall"] = "OneForAll (gear scan)",
-						["mastercraft"] = "Mastercraft",
-						["bootybaybroker"] = "BootyBayBroker",
-					},
-					get = function() return Get("merchant", "preferredPricingSource") end,
-					set = Set("merchant", "preferredPricingSource"),
-				},
-				sellGreyJunk = {
+					values = priceSources,
+				}),
+				sellGreyJunk = Bind("merchant", "sellGreyJunk", {
 					type = "toggle",
 					name = "Auto-sell Grey Junk",
 					desc = "Automatically sell all Poor (grey) quality items when visiting a merchant. On by default.",
 					order = 2,
-					get = function() return Get("merchant", "sellGreyJunk") ~= false end,
-					set = Set("merchant", "sellGreyJunk"),
-				},
-				replaceJunkWhenFull = {
+				}),
+				replaceJunkWhenFull = Bind("merchant", "replaceJunkWhenFull", {
 					type = "toggle",
 					name = "Make Room for Valuable Loot",
 					desc = "When looting stalls with full bags, offer to destroy the cheapest eligible junk stack in a general-purpose bag for more valuable remaining loot, then retry that loot once the slot is free. Quest loot takes priority and can replace the cheapest non-quest item even if it is not junk or is worth more. If no loot is available to inspect, offer to make room and retry manually. Uses the higher of vendor value and configured market price, multiplied by quantity. Grey and bound items use vendor value only; unpriced tradeable non-grey items are kept. Requires confirmation. Keep lists, protected bags, equipment sets, quests, refund and group-trade windows remain protected. Off by default.",
 					width = "full",
 					order = 3,
-					get = function() return Get("merchant", "replaceJunkWhenFull") == true end,
-					set = Set("merchant", "replaceJunkWhenFull"),
-				},
+				}),
 				cleanupJunk = {
 					type = "execute",
 					name = "Clean Up Low-value Junk",
@@ -538,47 +478,47 @@ function JustJunk.ConfigUI.CreateSellingOptions()
 					disabled = function() return Get(nil, "enabled") ~= true end,
 					func = function() JustJunk.StartJunkCleanup() end,
 				},
-				cleanupValuePercent = {
+				cleanupValuePercent = Bind("merchant", "cleanupValuePercent", {
 					type = "range",
 					name = "Cleanup Value Cutoff (%)",
 					desc = "Eligible junk must be worth less than this percentage of the average occupied bag-slot value; zero-value grey trash is also eligible. 5% is conservative; 10% is more aggressive.",
 					min = 1, max = 10, step = 1,
 					order = 5,
-					get = function() return Get("merchant", "cleanupValuePercent") end,
-					set = Set("merchant", "cleanupValuePercent"),
-				},
-				cleanupGreyStacks = {
+				}),
+				cleanupGreyStacks = Bind("merchant", "cleanupGreyStacks", {
 					type = "toggle",
 					name = "Include Grey Stacks in Cleanup",
 					desc = "Include stackable grey junk, valued by the entire stack. Off by default.",
 					order = 6,
-					get = function() return Get("merchant", "cleanupGreyStacks") == true end,
-					set = Set("merchant", "cleanupGreyStacks"),
-				},
+				}),
 			},
 		},
 		overrides = CreateOverrideOptions(),
 		logistics = CreateLogisticsOptions(),
 	}
 
-	if gearConfig then
-		args.gear = CreateGearOptions(gearConfig)
-		-- Gear's on/off switch joins the Selling box, so simple mode shows one box.
-		local enable = args.gear.args[gearConfig.enableKey]
-		args.gear.args[gearConfig.enableKey] = nil
-		enable.name = "Enable Gear"
-		enable.order = 2.1
-		args.behavior.args[gearConfig.enableKey] = enable
+	local order = 30
+	for _, config in ipairs(CATEGORY_CONFIGS) do
+		if config.key == "Gear" then
+			args.gear = CreateGearOptions(config)
+			-- Gear's on/off switch joins the Selling box, so simple mode shows one box.
+			local enable = args.gear.args[config.enableKey]
+			args.gear.args[config.enableKey] = nil
+			enable.name = "Enable Gear"
+			enable.order = 2.1
+			args.behavior.args[config.enableKey] = enable
+		else
+			args[config.key:lower()] = {
+				type = "group",
+				name = config.name,
+				inline = true,
+				order = order,
+				args = CategoryArgs(config),
+			}
+			order = order + 1
+		end
 	end
-
-	-- Consumables / Trade Goods / Recipes
-	local categoryOptions = GenerateCategoryOptions(CATEGORY_CONFIGS.selling)
-	for key, value in pairs(categoryOptions) do
-		args[key] = value
-	end
-	if args.tradegoods then
-		AddMaterialOptions(args.tradegoods.args, args.behavior.args)
-	end
+	AddMaterialOptions(args.tradegoods.args, args.behavior.args)
 
 	return {
 		type = "group",
@@ -595,8 +535,8 @@ end
 -- With Show Advanced Settings off (account-wide, off by default) only the
 -- controls named in BASIC show; every other control, a new one included, is
 -- advanced until it is listed here. Tiers only hide: nothing moves and no saved
--- value changes. Headers and notes follow the controls beside them. Profiles is
--- untiered. Paths are option keys from the tab down.
+-- value changes. Profiles is added after the tiers are applied, so it always shows.
+-- Paths are option keys from the tab down.
 local BASIC = {}
 for _, path in ipairs({
 	"general.main.enabled", "general.main.merchantEnabled",
@@ -608,122 +548,27 @@ for _, path in ipairs({
 	BASIC[path] = true
 end
 
-local UNTIERED_TABS = { profiles = true }
-
 function JustJunk.ConfigUI.ShowingAdvanced()
 	local global = JustJunk.db and JustJunk.db.global
 	return global ~= nil and global.showAdvanced == true
 end
 
--- Headers and notes follow the controls beside them, unless named in BASIC.
-local function IsFollower(node, path)
-	if node.type == "header" then return true end
-	return node.type == "description" and not BASIC[path]
-end
-
-local function SortedKeys(args)
-	local keys = {}
-	for k, v in pairs(args) do
-		if type(v) == "table" then keys[#keys + 1] = k end
-	end
-	table.sort(keys, function(a, b)
-		local oa, ob = args[a].order, args[b].order
-		oa = type(oa) == "number" and oa or 100
-		ob = type(ob) == "number" and ob or 100
-		if oa ~= ob then return oa < ob end
-		return tostring(a) < tostring(b)
-	end)
-	return keys
-end
-
 local function HideUnlessAdvanced(node)
 	local own = node.hidden
-	node.hidden = function(info, ...)
-		if not JustJunk.ConfigUI.ShowingAdvanced() then return true end
-		if type(own) == "function" then return own(info, ...) end
-		return own
-	end
+	node.hidden = function() return own or not JustJunk.ConfigUI.ShowingAdvanced() end
 end
 
-local function AllHidden(controls, info, ...)
-	for _, c in ipairs(controls) do
-		local h = c.hidden
-		if type(h) == "function" then h = h(info, ...) end
-		if not h then return false end
-	end
-	return true
-end
-
--- A basic box or note can still be left with nothing to show when the client
--- hides every basic control it holds by the controls' own rules. With the switch
--- off it then hides too, instead of showing an empty box or a stray line. A note
--- with its own hidden rule already decides for itself.
-local function HideWhenEmpty(node, controls)
-	if #controls == 0 then return end
-	local own = node.hidden
-	if node.type ~= "group" and own ~= nil then return end
-	node.hidden = function(info, ...)
-		if not JustJunk.ConfigUI.ShowingAdvanced() and AllHidden(controls, info, ...) then return true end
-		if type(own) == "function" then return own(info, ...) end
-		return own
-	end
-end
-
--- Marks every node under args basic or not and wraps the hidden of each that is
--- not. Returns whether any control under args is basic, and those basic controls.
+-- Hides what BASIC does not name; a box stays while it holds a basic control.
+-- Returns whether anything under args is basic.
 local function Tier(args, prefix)
-	local keys = SortedKeys(args)
-	local basic, owned = {}, {}
 	local anyBasic = false
-	local pageControls = {}
-	-- Controls and groups first: their tier is their own.
-	for _, k in ipairs(keys) do
-		local node = args[k]
-		if node.type == "group" then
-			basic[k], owned[k] = Tier(node.args or {}, prefix .. k .. ".")
-		elseif not IsFollower(node, prefix .. k) then
-			basic[k] = BASIC[prefix .. k] == true
-			owned[k] = basic[k] and { node } or {}
-		end
-		if basic[k] then anyBasic = true end
+	for key, node in pairs(args) do
+		local path = prefix .. key
+		local basic = BASIC[path] == true
+		if node.type == "group" then basic = Tier(node.args, path .. ".") end
+		if basic then anyBasic = true else HideUnlessAdvanced(node) end
 	end
-	for _, k in ipairs(keys) do
-		for _, c in ipairs(owned[k] or {}) do pageControls[#pageControls + 1] = c end
-	end
-	-- Headers and notes follow their segment (header to header); a segment with
-	-- no controls follows the whole page.
-	local i = 1
-	while i <= #keys do
-		local j, segmentBasic, hasControl = i, false, false
-		local segmentControls = {}
-		repeat
-			local k = keys[j]
-			if basic[k] ~= nil then
-				hasControl = true
-				if basic[k] then segmentBasic = true end
-				for _, c in ipairs(owned[k]) do segmentControls[#segmentControls + 1] = c end
-			end
-			j = j + 1
-		until j > #keys or args[keys[j]].type == "header"
-		if not hasControl then segmentBasic, segmentControls = anyBasic, pageControls end
-		for n = i, j - 1 do
-			local k = keys[n]
-			if basic[k] == nil then
-				basic[k] = segmentBasic
-				HideWhenEmpty(args[k], segmentControls)
-			end
-		end
-		i = j
-	end
-	for _, k in ipairs(keys) do
-		local node = args[k]
-		if not basic[k] then
-			HideUnlessAdvanced(node)
-		elseif node.type == "group" then
-			HideWhenEmpty(node, owned[k])
-		end
-	end
-	return anyBasic, pageControls
+	return anyBasic
 end
 
 -- Show Advanced Settings changes the panel, not JustJunk, so Config_Core puts it at the
@@ -748,8 +593,6 @@ end
 
 function JustJunk.ConfigUI.ApplyTiers(tabs)
 	for tab, node in pairs(tabs) do
-		if not UNTIERED_TABS[tab] and type(node) == "table" and node.args then
-			if not Tier(node.args, tab .. ".") then HideUnlessAdvanced(node) end
-		end
+		if node.type == "group" then Tier(node.args, tab .. ".") end
 	end
 end

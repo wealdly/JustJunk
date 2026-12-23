@@ -1,6 +1,5 @@
 ----------------------------------------------------------------------
 -- BankEngine.lua - Bank/warband cleanup: pull sell-candidates into bags
--- Author: wealdly | Version: 1.0.0
 ----------------------------------------------------------------------
 
 local addonName, JustJunk = ...
@@ -12,7 +11,7 @@ local InCombatLockdown = InCombatLockdown
 
 local PULL_SETTLE = 0.05 -- brief debounce after a move settles
 local PULL_TIMEOUT = 0.5 -- advance anyway if no bag update arrives
-local MAX_LOCK_WAITS = 20 -- ponytail: ~1s cap so a stuck bag lock can't stall the pull
+local MAX_LOCK_WAITS = 20 -- ~1s cap so a stuck bag lock can't stall the pull
 
 local bankOpen = false
 local pullActive = false
@@ -97,9 +96,6 @@ end
 -- the bank cleanup and the merchant sell agree on what counts as junk. Wrapped in
 -- pcall so one odd slot can't abort the whole scan.
 local function IsPullCandidate(bag, slot)
-	if not (JustJunk.ItemEngine and JustJunk.ItemEngine.ShouldSellBagSlot) then
-		return false
-	end
 	local ok, shouldSell = pcall(JustJunk.ItemEngine.ShouldSellBagSlot, bag, slot)
 	return ok and shouldSell == true
 end
@@ -122,9 +118,7 @@ local function BuildJunkQueue()
 
 	for _, bag in ipairs(GetCharacterBankIDs()) do scan(bag, false) end
 
-	local includeWarband = not JustJunk.ConfigModule
-		or JustJunk.ConfigModule.Get(nil, "bankPullWarband") ~= false
-	if includeWarband then
+	if JustJunk.ConfigModule.Get(nil, "bankPullWarband") ~= false then
 		for _, bag in ipairs(GetWarbandBankIDs()) do scan(bag, true) end
 	end
 
@@ -163,7 +157,6 @@ local function AdvancePull()
 	end
 
 	if not pullActive then return end
-	if not bankOpen then return FinishPull("bank closed") end
 	if InCombatLockdown() then return FinishPull("combat") end
 	if CursorHasItem and CursorHasItem() then ClearCursor() end
 	if GetFreeBagSlots() <= 0 then return FinishPull("bags full") end
@@ -211,7 +204,7 @@ function JustJunk.BankEngine.ScanAndPull()
 		return
 	end
 	if InCombatLockdown() then return end
-	if JustJunk.ConfigModule and JustJunk.ConfigModule.Get(nil, "enabled") == false then return end
+	if JustJunk.ConfigModule.Get(nil, "enabled") == false then return end
 
 	pullQueue = BuildJunkQueue()
 	pullIndex = 1
@@ -263,7 +256,7 @@ local function AnchorButton(b)
 	b:ClearAllPoints()
 	local frame = FindBankFrame()
 	if frame then
-		local pos = JustJunk.ConfigModule and JustJunk.ConfigModule.Get(nil, "bankButtonPos")
+		local pos = JustJunk.ConfigModule.Get(nil, "bankButtonPos")
 		local dx = (type(pos) == "table" and pos.dx) or -4
 		local dy = (type(pos) == "table" and pos.dy) or 28
 		b:SetParent(frame)
@@ -279,7 +272,7 @@ end
 
 local function SaveButtonOffset(b)
 	local frame = b:GetParent()
-	if not (frame and frame ~= UIParent and JustJunk.ConfigModule) then return end
+	if not (frame and frame ~= UIParent) then return end
 	local dx = math.floor((b:GetRight() or 0) - (frame:GetRight() or 0) + 0.5)
 	local dy = math.floor((b:GetTop() or 0) - (frame:GetTop() or 0) + 0.5)
 	JustJunk.ConfigModule.Set(nil, "bankButtonPos", { dx = dx, dy = dy })
@@ -342,9 +335,8 @@ local function EnsureButton()
 end
 
 local function UpdateButtonVisibility()
-	local cfg = JustJunk.ConfigModule
-	local show = bankOpen and (not cfg or
-		(cfg.Get(nil, "enabled") ~= false and cfg.Get(nil, "showBankButton") ~= false))
+	local get = JustJunk.ConfigModule.Get
+	local show = bankOpen and get(nil, "enabled") ~= false and get(nil, "showBankButton") ~= false
 
 	if not show then
 		if button then button:Hide() end
@@ -397,13 +389,11 @@ function JustJunk.BankEngine.Initialize()
 	frame:RegisterEvent("BANKFRAME_CLOSED")
 	frame:SetScript("OnEvent", function(_, event)
 		bankOpen = (event == "BANKFRAME_OPENED")
-		if not bankOpen then
-			pullActive = false
-		end
+		if not bankOpen and pullActive then FinishPull("bank closed") end
 		UpdateButtonVisibility()
 	end)
 
-	if JustJunk.ConfigModule and JustJunk.ConfigModule.RegisterSettingListener then
+	if JustJunk.ConfigModule.RegisterSettingListener then
 		JustJunk.ConfigModule.RegisterSettingListener("BankEngine", function(module, key)
 			if not module and (key == "showBankButton" or key == "enabled") then
 				UpdateButtonVisibility()

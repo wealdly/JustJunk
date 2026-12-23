@@ -12,10 +12,9 @@ max_line_length = false
 
 exclude_files = { "Libs/", "dist/", "tools/", "Tests/" }
 
--- Intentional writable globals: SavedVariables, slash command registration, the `_`
--- throwaway and WoW's global dialog registry that addons add keys to.
+-- Intentional writable globals: SavedVariables, slash command registration and
+-- WoW's global dialog registry that addons add keys to.
 globals = {
-  "_",
   "JustJunkDB",
   "SLASH_JUSTJUNK1",
   "SLASH_JUSTJUNK2",
@@ -78,12 +77,12 @@ read_globals = {
   "GetProfessions",
   "GetRepairAllCost",
   "GetTime",
+  "geterrorhandler",
   "GuildBankFrame",
   "hooksecurefunc",
   "InCombatLockdown",
   "IsAltKeyDown",
   "IsControlKeyDown",
-  "IsLoggedIn",
   "IsPlayerSpell", -- deprecated-spellbook shim, defined on both clients
   "IsShiftKeyDown",
   "issecretvalue",

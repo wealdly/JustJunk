@@ -1,6 +1,5 @@
 ----------------------------------------------------------------------
 -- SortEngine.lua - Lightweight inventory sort after auto-sale
--- Author: wealdly | Version: 1.0.0
 ----------------------------------------------------------------------
 
 local addonName, JustJunk = ...

@@ -1,6 +1,5 @@
 ----------------------------------------------------------------------
 -- Config_Core.lua - Config Glue, Ace Init, and Slash Commands
--- Author: wealdly | Version: 1.0.0
 ----------------------------------------------------------------------
 
 local addonName, JustJunk = ...
@@ -27,12 +26,6 @@ local HandleSlashCommand -- defined below; Initialize() registers it after the f
 ----------------------------------------------------------------------
 -- Utilities
 ----------------------------------------------------------------------
-
-local function Debug(msg)
-	if debugMode then
-		print("|cff00ccffJJ Config:|r " .. tostring(msg))
-	end
-end
 
 local function GetLib(libName)
 	if not _G.LibStub then return nil end
@@ -83,6 +76,12 @@ function JustJunk.ConfigModule.GetAll(module)
 	return database.profile[module] or {}
 end
 
+local function NotifyListeners(module, key, value, oldValue)
+	for _, callback in pairs(settingListeners) do
+		JustJunk.Utils.SafeCall(callback, module, key, value, oldValue)
+	end
+end
+
 function JustJunk.ConfigModule.Set(module, key, value)
 	if not database or not database.profile then return end
 
@@ -95,7 +94,7 @@ function JustJunk.ConfigModule.Set(module, key, value)
 		database.profile[key] = value
 		if key == "debugMode" then
 			debugMode = value and true or false
-			Debug("Debug mode " .. (value and "enabled" or "disabled"))
+			JustJunk.Utils.Debug("Config", "Debug mode " .. (value and "enabled" or "disabled"))
 		end
 	end
 
@@ -104,13 +103,7 @@ function JustJunk.ConfigModule.Set(module, key, value)
 		JustJunk.SetupEvents()
 	end
 
-	JustJunk.ConfigModule.Save()
-
-	if oldValue ~= value then
-		for _, callback in pairs(settingListeners) do
-			pcall(callback, module, key, value, oldValue)
-		end
-	end
+	if oldValue ~= value then NotifyListeners(module, key, value, oldValue) end
 end
 
 function JustJunk.ConfigModule.RegisterSettingListener(listenerKey, callback)
@@ -127,17 +120,6 @@ function JustJunk.ConfigModule.UnregisterSettingListener(listenerKey)
 	settingListeners[listenerKey] = nil
 end
 
-function JustJunk.ConfigModule.Save()
-	if not database or not database.profile then return end
-	if not database.RegisterCallback then
-		JustJunkDB = database.profile
-	end
-end
-
-function JustJunk.ConfigModule.Debug(msg)
-	Debug(msg)
-end
-
 function JustJunk.ConfigModule.IsDebugMode()
 	return debugMode
 end
@@ -150,7 +132,6 @@ local function BuildOptionsTable()
 	local optionsTable = {
 		type = "group",
 		name = "JustJunk",
-		handler = JustJunk.ConfigModule,
 		childGroups = "tab",
 		args = {
 			showAdvanced = JustJunk.ConfigUI.CreateAdvancedToggle(),
@@ -201,28 +182,26 @@ local function MigrateMarkerSetting(profile)
 	merchant.showSellMarkers = nil
 end
 
--- Consumable and trade good keep-above values were profit per stack; they are now
--- per item under new keys. A per-stack value can't be converted (stack sizes
--- differ), so it is dropped and the per-item default applies.
-local function DropPerStackThresholds(profile)
-	local merchant = type(profile) == "table" and profile.merchant
-	if type(merchant) ~= "table" then return end
-	merchant.consumableKeepAbove = nil
-	merchant.tradeGoodKeepAbove = nil
-end
-
-local function MigrateProfile(profile)
-	MigrateMarkerSetting(profile)
-	DropPerStackThresholds(profile)
-end
-
 local function MigrateSavedVariables(saved)
 	if type(saved) ~= "table" then return end
 	if type(saved.profiles) == "table" then
-		for _, profile in pairs(saved.profiles) do MigrateProfile(profile) end
+		for _, profile in pairs(saved.profiles) do MigrateMarkerSetting(profile) end
 	else
-		MigrateProfile(saved)
+		MigrateMarkerSetting(saved)
 	end
+end
+
+-- Another profile can differ in every setting, so what follows a setting is told again.
+local function OnProfileSwitched()
+	local get = JustJunk.ConfigModule.Get
+	debugMode = database.profile.debugMode == true
+	JustJunk.SetupEvents()
+	JustJunk.MarketEngine.ClearCache()
+	NotifyListeners("merchant", "enabled", get("merchant", "enabled"))
+	NotifyListeners("merchant", "replaceJunkWhenFull", get("merchant", "replaceJunkWhenFull"))
+	NotifyListeners(nil, "enabled", get(nil, "enabled"))
+	local dbicon = GetLib("LibDBIcon-1.0")
+	if dbicon then dbicon:Refresh("JustJunk", database.profile.minimap) end
 end
 
 function JustJunk.ConfigModule.Initialize()
@@ -234,6 +213,11 @@ function JustJunk.ConfigModule.Initialize()
 	if AceDB then
 		database = AceDB:New("JustJunkDB", defaults, true)
 		JustJunk.db = database
+		if database.RegisterCallback then
+			for _, event in ipairs({ "OnProfileChanged", "OnProfileCopied", "OnProfileReset" }) do
+				database.RegisterCallback(JustJunk.ConfigModule, event, OnProfileSwitched)
+			end
+		end
 	else
 		if not JustJunkDB then JustJunkDB = {} end
 		database = { profile = JustJunkDB, global = {} }
@@ -242,7 +226,7 @@ function JustJunk.ConfigModule.Initialize()
 	end
 	
 	debugMode = database.profile.debugMode or false
-	Debug("Configuration initialized with debug mode: " .. tostring(debugMode))
+	JustJunk.Utils.Debug("Config", "Configuration initialized with debug mode: " .. tostring(debugMode))
 	
 	-- Setup AceConfig if available
 	if _G.LibStub then
@@ -260,7 +244,7 @@ function JustJunk.ConfigModule.Initialize()
 	SLASH_JUSTJUNK2 = "/justjunk"
 	SlashCmdList["JUSTJUNK"] = HandleSlashCommand
 	
-	Debug("Config module initialized")
+	JustJunk.Utils.Debug("Config", "Config module initialized")
 end
 
 ----------------------------------------------------------------------
@@ -286,11 +270,8 @@ local function ShowStatus()
 	local status = JustJunk.MarketEngine and JustJunk.MarketEngine.GetSourceStatus()
 	if status then
 		print("  Market Sources: " .. status.activeCount .. " available")
-		for _, sourceID in ipairs({"tsm", "auctionator", "oribos", "oneforall", "mastercraft", "bootybaybroker"}) do
-			local sourceInfo = status.sources and status.sources[sourceID]
-			if sourceInfo then
-				print("    " .. sourceInfo.name .. ": " .. (sourceInfo.available and "Available" or "Unavailable"))
-			end
+		for _, config in ipairs(JustJunk.MarketEngine.SOURCES) do
+			print("    " .. config.name .. ": " .. status.sources[config.id].state)
 		end
 	end
 
@@ -325,16 +306,7 @@ end
 local function ParseQueryAsItemID(query)
 	if not query or query == "" then return nil end
 
-	local itemID = tonumber(query)
-	if itemID then return itemID end
-
-	local linkID = tonumber(query:match("item:(%d+)"))
-	if linkID then return linkID end
-
-	local itemLink = ParseQueryAsItemLink(query)
-	if not itemLink then return nil end
-
-	return JustJunk.Utils.GetItemIDFromLink(itemLink)
+	return tonumber(query) or JustJunk.Utils.GetItemIDFromLink(query)
 end
 
 local function CloneBoolMap(source)
@@ -415,33 +387,23 @@ local function InspectPricing(arg)
 		return
 	end
 
-	local sourceOrder = {
-		{ id = "tsm", name = "TSM", check = "CheckTSM", price = "GetTSMPrice" },
-		{ id = "auctionator", name = "Auctionator", check = "CheckAuctionator", price = "GetAuctionatorPrice" },
-		{ id = "oribos", name = "Oribos Exchange", check = "CheckOribos", price = "GetOribosPrice" },
-		{ id = "oneforall", name = "OneForAll", check = "CheckOneForAll", price = "GetOneForAllPrice" },
-		{ id = "mastercraft", name = "Mastercraft", check = "CheckMastercraft", price = "GetMastercraftPrice" },
-		{ id = "bootybaybroker", name = "BootyBayBroker", check = "CheckBootyBayBroker", price = "GetBootyBayBrokerPrice" },
-	}
-
 	PrintSlash("Pricing inspect for " .. tostring(itemLink))
-	for _, source in ipairs(sourceOrder) do
-		local checkFunc = JustJunk.MarketEngine and JustJunk.MarketEngine[source.check]
-		local priceFunc = JustJunk.MarketEngine and JustJunk.MarketEngine[source.price]
-		local available = checkFunc and checkFunc() or false
-		local price, note = 0, nil
-		if available and priceFunc then
-			price, note = priceFunc(itemLink)
-			price = price or 0
+	local market = JustJunk.MarketEngine
+	for _, config in ipairs(market.SOURCES) do
+		local price, state = 0, "unavailable"
+		if market.IsSourceAvailable(config.id) then
+			local note, failed
+			price, note, failed = market.GetPriceBySource(config, itemLink)
+			state = failed and "failed to answer" or "available"
+			if note then state = state .. ", " .. note end
 		end
-		local state = available and "available" or "unavailable"
-		if note then state = state .. ", " .. note end
-		print(string.format("  %s: %s (%s)", source.name, price > 0 and JustJunk.Utils.FormatMoney(price) or "No data", state))
+		print(string.format("  %s: %s (%s)", config.name, price > 0 and JustJunk.Utils.FormatMoney(price) or "No data", state))
 	end
 
-	local finalPrice, finalSource = JustJunk.MarketEngine.GetPrice(itemLink)
+	local preferred = JustJunk.ConfigModule.Get("merchant", "preferredPricingSource")
+	local finalPrice, finalSource = market.GetPrice(itemLink, preferred)
 	print(string.format("  Final: %s (%s)", finalPrice > 0 and JustJunk.Utils.FormatMoney(finalPrice) or "No data", finalSource or "none"))
-	local state, why = JustJunk.MarketEngine.GetValueState(itemLink)
+	local state, why = market.GetValueState(itemLink, preferred)
 	print(string.format("  AH value: %s (%s)", state or "nothing to update", tostring(why)))
 end
 
