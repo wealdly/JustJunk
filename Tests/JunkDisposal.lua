@@ -3317,6 +3317,12 @@ tests["auction values are fresh, old or missing, and never missing without a pri
 	auctionator.API.v1.GetAuctionPriceByItemID = function(_, id) if id == 2 then return 300 end end
 	e.ages["item:2"], e.ages["id:2"] = 1, 30
 	assert(market.GetValueState("item:2") == "old")
+	-- For gear never scanned in this version, the link price is the base item's, and only the
+	-- lookup by item ID knows its age.
+	market.ClearCache()
+	e.prices["item:3"], e.ages["id:3"] = 500, 15
+	assert(market.GetValueState("item:3") == "old", "aged by its base item")
+	e.prices["item:3"] = nil
 	-- TSM has no age to ask for.
 	e.TSM_API = { GetCustomPriceValue = function(source) if source == "dbmarket" then return 900 end end }
 	market.ClearCache()
@@ -3639,6 +3645,117 @@ tests["the backpack's own exclude from Sell Junk setting protects it"] = functio
 	assert(#tries == 1 and tries[1] == 1, "sold from bag " .. tostring(tries[1]))
 	e.C_Container.GetBackpackSellJunkDisabled = function() error("changed") end
 	assert(not Sells(0), "unknown is kept")
+	e.C_Container.GetBackpackSellJunkDisabled = function() return false end
+	e.Put(1, 1, 2, 10)
+	assert(Sells(0) and Sells(1))
+	e.C_Container.GetBagSlotFlag = function() error("changed") end
+	assert(Sells(0) and not Sells(1), "a bag whose setting can't be read is kept; the backpack has its own")
+end
+
+-- A vendor as the server runs it: a sold item stays in its slot, locked, until a few steps
+-- later. A refused one never leaves and is never locked.
+local function SlowVendor(e, steps, refused)
+	local answers = {}
+	e.C_Container.UseContainerItem = function(bag, slot)
+		if refused[slot] then return end
+		e.bags[bag][slot].isLocked = true
+		answers[#answers + 1] = { slot = slot, bag = bag, left = steps }
+	end
+	return function()
+		for _ = 1, 200 do
+			local more = e.jj.ItemEngine.SellNextItem()
+			for _, answer in ipairs(answers) do
+				answer.left = answer.left - 1
+				if answer.left == 0 then e.bags[answer.bag][answer.slot] = nil end
+			end
+			if not more then return true end
+		end
+	end
+end
+
+tests["sales the server confirms later are counted once"] = function()
+	for steps = 1, 4 do
+		local e = NewEnvironment()
+		for slot = 1, 3 do e.Put(0, slot, slot, 10) end
+		local Run = SlowVendor(e, steps, {})
+		e.jj.ItemEngine.ResetSellSession()
+		assert(Run(), "the pass ends")
+		local report = e.jj.ItemEngine.GetSellSessionReport()
+		assert(report.soldCount == 3 and report.totalValue == 30, steps .. " steps: counted " .. report.soldCount)
+	end
+end
+
+tests["only refusals in a row stop the sell pass"] = function()
+	for steps = 1, 4 do
+		local e = NewEnvironment()
+		for slot = 1, 8 do e.Put(0, slot, slot, 10) end
+		local Run = SlowVendor(e, steps, { [1] = true, [3] = true, [5] = true })
+		e.jj.ItemEngine.ResetSellSession()
+		assert(Run(), "the pass ends")
+		for slot = 1, 8 do
+			assert((e.bags[0][slot] ~= nil) == (slot == 1 or slot == 3 or slot == 5), steps .. " steps: slot " .. slot)
+		end
+		assert(e.jj.ItemEngine.GetSellSessionReport().soldCount == 5)
+	end
+	local e = NewEnvironment()
+	for slot = 1, 8 do e.Put(0, slot, slot, 10) end
+	local tried = {}
+	e.C_Container.UseContainerItem = function(_, slot) tried[slot] = true end
+	e.jj.ItemEngine.ResetSellSession()
+	for _ = 1, 50 do if not e.jj.ItemEngine.SellNextItem() then break end end
+	assert(tried[3] and not tried[4], "a vendor that refuses everything is left alone after three")
+end
+
+tests["items stay when equipment sets or the quest log can't be read"] = function()
+	for _, broken in ipairs({ "GetEquipmentSetIDs", "GetItemIDs", "GetNumQuestLogEntries" }) do
+		local e = NewEnvironment()
+		e.geterrorhandler = function() return function() end end
+		PutNamed(e, 1, 1, 0)
+		QuestLog(e, {})
+		assert(e.jj.ItemEngine.GetBagSlotDecision(0, 1), "junk while everything can be read")
+		local api = broken == "GetNumQuestLogEntries" and e.C_QuestLog or e.C_EquipmentSet
+		local working = api[broken]
+		api[broken] = function() error("changed") end
+		e.jj.ItemEngine.Initialize()
+		e.Fire("EQUIPMENT_SETS_CHANGED")
+		e.Fire("QUEST_LOG_UPDATE")
+		local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+		assert(not sell and reason == "decision failed", broken .. ": " .. tostring(reason))
+		api[broken] = working
+		assert(e.jj.ItemEngine.GetBagSlotDecision(0, 1), broken .. ": the failure is not remembered")
+	end
+end
+
+tests["quest text protects an item whose link shows a crafting quality"] = function()
+	local e = NewEnvironment()
+	local link = "|cffffffff|Hitem:1::::::::80:::::|h[Item 1 |A:Professions-ChatIcon-Quality-Tier2:17:15::1|a]|h|r"
+	local slot, item = e.Put(0, 1, 1, 10)
+	slot.hyperlink, e.items[link] = link, item
+	QuestLog(e, { { type = "item", text = "0/3 Item 1" } })
+	local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+	assert(not sell and reason:find("quest", 1, true), tostring(reason))
+end
+
+tests["bank pull reads every bank tab the client has"] = function()
+	local e = NewEnvironment(false)
+	e.Enum.BagIndex = {}
+	for tab = 1, 9 do
+		e.Enum.BagIndex["CharacterBankTab_" .. tab], e.Enum.BagIndex["AccountBankTab_" .. tab] = 5 + tab, 14 + tab
+		for _, bag in ipairs({ 5 + tab, 14 + tab }) do
+			e.bags[bag], e.sizes[bag] = {}, 0
+			e.Put(bag, 1, bag, 10)
+		end
+	end
+	e.sizes[0] = 30
+	e.jj.ConfigData.defaults.profile.showBankButton = false
+	local moved = 0
+	e.C_Container.UseContainerItem = function(bag, slot) moved = moved + 1; e.bags[bag][slot] = nil end
+	e.Load("BankEngine")
+	e.jj.BankEngine.Initialize()
+	e.Fire("BANKFRAME_OPENED")
+	e.jj.BankEngine.ScanAndPull()
+	for _ = 1, 40 do e.Tick(1) end
+	assert(moved == 18, "moved " .. moved)
 end
 
 tests["two versions of one item never share a remembered price"] = function()
@@ -3793,6 +3910,34 @@ local function VisitMerchant(e)
 	for _ = 1, 30 do e.Tick(1) end
 	e.Fire("MERCHANT_CLOSED")
 	return table.concat(sold, ",")
+end
+
+tests["sales answered just before the merchant closes or a buyback are in the summary"] = function()
+	for _, ending in ipairs({ "close", "buyback" }) do
+		local e = NewEnvironment()
+		for slot = 1, 3 do e.Put(0, slot, slot, 10) end
+		e.MerchantFrame = { IsShown = function() return true end }
+		local answered = 0
+		e.C_Container.UseContainerItem = function(bag, slot) e.bags[bag][slot].isLocked = true; answered = answered + 1 end
+		e.Fire("MERCHANT_SHOW")
+		while answered < 3 do e.Tick(1) end
+		e.bags[0] = {}
+		if ending == "close" then e.Fire("MERCHANT_CLOSED") else e.BuybackItem(1) end
+		local text = table.concat(e.messages, "\n")
+		assert(text:find("Sold 3 item(s)", 1, true), ending .. ": " .. text)
+	end
+end
+
+tests["items marked to sell still sell when equipment sets can't be read"] = function()
+	local e = NewEnvironment()
+	e.geterrorhandler = function() return function() end end
+	e.Put(0, 1, 1, 10)
+	e.Put(0, 2, 2, 10)
+	e.settings.forceSellItems[2] = true
+	e.C_EquipmentSet.GetEquipmentSetIDs = function() error("changed") end
+	local bulk = 0
+	e.C_MerchantFrame = { IsSellAllJunkEnabled = function() return true end, SellAllJunkItems = function() bulk = bulk + 1 end }
+	assert(VisitMerchant(e) == "2" and bulk == 0)
 end
 
 local function ValueNotes(e)
@@ -5398,13 +5543,6 @@ tests["equipment set items are always protected, even with an old saved opt-out"
 	e.setItems[1] = 1
 	assert(not e.jj.ItemEngine.ShouldSellBagSlot(0, 1))
 	assert(not e.jj.ItemEngine.FindLowestValueJunkForLoot(e.AddLoot(2, 100), 1))
-end
-
-tests["bindings manifest remains readable without registering shortcuts"] = function()
-	local file = assert(io.open("Bindings.xml", "r"))
-	local xml = file:read("*a")
-	file:close()
-	assert(not xml:match("<Binding[%s>]"), "JustJunk must not register keybinding actions")
 end
 
 local passed, failed = 0, {}

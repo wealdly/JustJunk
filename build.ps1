@@ -30,7 +30,7 @@ $pendingZip = Join-Path $distDir ".$addonName-$buildID.zip"
 $tocFiles = @($tocLines | ForEach-Object { $_.Trim() } |
     Where-Object { $_ -notmatch '^#' -and $_ -ne '' })
 $addonFiles = @($tocFiles | Where-Object { $_ -notmatch '^Libs[\\/]' })
-$coreFiles = @("JustJunk.toc", "Bindings.xml", "LICENSE", "README.md") + $addonFiles
+$coreFiles = @("JustJunk.toc", "LICENSE", "README.md") + $addonFiles
 
 $missingFiles = @()
 foreach ($file in ($coreFiles + @($tocFiles | Where-Object { $_ -match '^Libs[\\/]' }))) {

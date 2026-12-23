@@ -18,7 +18,12 @@
 - The level rule never touches crafting materials, or consumables that any of your characters' recipes use.
 
 - When a price addon or the combat helper breaks after an update, the items JustJunk can no longer judge are kept instead of sold (the tooltip shows `keep (couldn't check)`), and the rest of your bags is still handled. If QuestieDB breaks, items named in your quest log are still kept. `/jj status` now tells a price addon that isn't installed from one whose prices JustJunk can't read.
-- Items you marked to always sell now count in the sale summary.
+- Items you marked to always sell now count in the sale summary, and so do sales the server takes a moment to confirm.
+- A few refused items scattered through your bags no longer end the sale early. JustJunk still stops when a vendor refuses three in a row.
+- Retail: an item with a crafting quality that a quest asks for is now kept.
+- When the game can't tell JustJunk what is in your equipment sets, your quest log or a bag's "exclude from Sell Junk" setting, the items are kept instead of sold.
+- Gear priced from an old Auctionator price of its basic version is no longer treated as freshly priced: a newer price from another addon is used, or the tooltip says "update AH values".
+- Pull Junk now looks in every bank tab the game has, not just the first 6 (5 in the warband bank).
 - `/jj inspect pricing` uses your Preferred Pricing Source, as the selling rules do.
 - Turning JustJunk off and on again after a buyback no longer leaves the next merchant visit without automatic selling.
 - If another addon hides the cleanup confirmation, `/jj cleanup` and Make Room keep working.

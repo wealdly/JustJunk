@@ -171,11 +171,11 @@ function JustJunk.Utils.IsBagProtected(bagID)
 	-- The backpack's "exclude from Sell Junk" is a setting of its own, not a bag flag.
 	if bagID == JustJunk.BAG_CONSTANTS.BACKPACK and C_Container and C_Container.GetBackpackSellJunkDisabled then
 		local success, isDisabled = pcall(C_Container.GetBackpackSellJunkDisabled)
-		if not success or isDisabled then return true end
+		return not success or isDisabled == true
 	end
 	if C_Container and C_Container.GetBagSlotFlag then
 		local success, isProtected = pcall(C_Container.GetBagSlotFlag, bagID, JustJunk.BAG_CONSTANTS.EXCLUDE_JUNK_SELL_FLAG)
-		return success and isProtected
+		return not success or isProtected == true
 	end
 	return false
 end

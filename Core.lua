@@ -389,7 +389,8 @@ local function OnMerchantShow()
 
 		-- Let WoW bulk-sell grey junk natively first (instant, respects the bag
 		-- exclude-from-junk flag); the per-item loop then handles selective selling.
-		JustJunk.ItemEngine.SellGreyJunkNatively()
+		-- An error sells nothing in bulk: the loop keeps, and reports, what it can't judge.
+		JustJunk.Utils.SafeCall(JustJunk.ItemEngine.SellGreyJunkNatively)
 
 		-- Start intelligent selling
 		sellingActive = true

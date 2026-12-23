@@ -27,31 +27,13 @@ local button = nil
 -- Bank container enumeration
 ----------------------------------------------------------------------
 
--- Collect the Enum.BagIndex tab IDs "<prefix>1".."<prefix>N" that exist on this
--- client (nil-guarded, so a client lacking one simply contributes nothing).
-local function CollectTabIDs(prefix, count)
+-- The Enum.BagIndex tab IDs "<prefix>1", "<prefix>2" and so on, for as many as this client
+-- names. A tab the player has not bought has no slots.
+local function CollectTabIDs(prefix)
 	local ids = {}
 	local BI = Enum.BagIndex or {}
-	for i = 1, count do
-		local id = BI[prefix .. i]
-		if id then ids[#ids + 1] = id end
-	end
+	while BI[prefix .. (#ids + 1)] do ids[#ids + 1] = BI[prefix .. (#ids + 1)] end
 	return ids
-end
-
--- Bank-side container IDs for this client, mirroring how the bank UI enumerates
--- them. Character tabs replaced the old numbered bank bags in current retail;
--- legacy Bank is only a fallback.
-local function GetCharacterBankIDs()
-	local ids = CollectTabIDs("CharacterBankTab_", 6)
-	if #ids == 0 and Enum.BagIndex and Enum.BagIndex.Bank then
-		ids[#ids + 1] = Enum.BagIndex.Bank
-	end
-	return ids
-end
-
-local function GetWarbandBankIDs()
-	return CollectTabIDs("AccountBankTab_", 5)
 end
 
 -- The warband bank is deliberate account storage, so be stricter there than the
@@ -116,10 +98,10 @@ local function BuildJunkQueue()
 		end
 	end
 
-	for _, bag in ipairs(GetCharacterBankIDs()) do scan(bag, false) end
+	for _, bag in ipairs(CollectTabIDs("CharacterBankTab_")) do scan(bag, false) end
 
 	if JustJunk.ConfigModule.Get(nil, "bankPullWarband") ~= false then
-		for _, bag in ipairs(GetWarbandBankIDs()) do scan(bag, true) end
+		for _, bag in ipairs(CollectTabIDs("AccountBankTab_")) do scan(bag, true) end
 	end
 
 	return queue

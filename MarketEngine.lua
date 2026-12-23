@@ -171,16 +171,16 @@ local function AuctionatorNumber(func, arg)
 	return nil
 end
 
--- Days since Auctionator last saw the item listed. Asked the way GetAuctionatorPrice
--- found the price (by link, else by item ID), so the age belongs to that price.
+-- Days since Auctionator last saw the item listed, by link, else by item ID. For gear never
+-- scanned in this version the link's price is the base item's, and only the lookup by item ID
+-- knows how old that one is.
 local function GetAuctionatorAge(itemLink)
 	if not itemLink or not CheckAuctionator() then return nil end
 
 	local api = rawget(_G, "Auctionator").API.v1
 	local linkPrice = AuctionatorNumber(api.GetAuctionPriceByItemLink, itemLink)
-	if linkPrice and linkPrice > 0 then
-		return AuctionatorNumber(api.GetAuctionAgeByItemLink, itemLink)
-	end
+	local linkAge = linkPrice and linkPrice > 0 and AuctionatorNumber(api.GetAuctionAgeByItemLink, itemLink)
+	if linkAge then return linkAge end
 
 	local itemID = JustJunk.Utils.GetItemIDFromLink(itemLink)
 	if not itemID then return nil end

@@ -70,6 +70,9 @@ local EQUIPMENT_SLOT_MAP = {
 
 local soldThisSession = {}
 local sellRetryCounts = {}
+-- Session slot key -> the item sold from it. The server takes up to half a second to answer,
+-- and until then the item stays in its slot, locked.
+local triedSales = {}
 local sessionSlots = nil
 local sessionScanIndex = 1
 local sessionReport = nil
@@ -78,9 +81,8 @@ local lockedRescans = 0
 local MAX_LOCKED_RESCANS = 20
 
 -- A vendor that refuses a whole item class answers every attempt with a red
--- error. The pre/post itemID check already sees each refusal, so give up on the
--- rest of the pass once this many items in a row will not sell, rather than
--- working through every bag slot and raising an error for each one.
+-- error. Give up on the rest of the pass once this many items in a row will not
+-- sell, rather than working through every bag slot and raising an error for each one.
 local MAX_CONSECUTIVE_SELL_FAILURES = 3
 local consecutiveSellFailures = 0
 local sellSessionAborted = false
@@ -129,10 +131,9 @@ local function IsEquipmentSetItem(itemID)
 	if not equipmentSetItemIDs then
 		local ids = {}
 		if C_EquipmentSet and C_EquipmentSet.GetEquipmentSetIDs then
-			local ok, setIDs = pcall(C_EquipmentSet.GetEquipmentSetIDs)
-			for _, setID in ipairs((ok and setIDs) or {}) do
-				local okItems, setItems = pcall(C_EquipmentSet.GetItemIDs, setID)
-				for _, id in pairs((okItems and setItems) or {}) do
+			-- An error here reaches EvaluateBagSlotDecision, which keeps the item.
+			for _, setID in ipairs(C_EquipmentSet.GetEquipmentSetIDs() or {}) do
+				for _, id in pairs(C_EquipmentSet.GetItemIDs(setID) or {}) do
 					if type(id) == "number" and id > 0 then ids[id] = true end
 				end
 			end
@@ -225,15 +226,14 @@ end
 
 -- The quest title when an active quest needs this item.
 local function GetQuestNeedingItem(itemID, itemLink)
-	if not questNeeds then
-		local ok, needs = pcall(BuildQuestNeeds)
-		if not ok then JustJunk.Utils.Debug("Item", "Quest log read failed: " .. tostring(needs)) end
-		questNeeds = ok and needs or { names = {}, ids = {} }
-	end
+	-- A quest log that can't be read keeps the item, like an equipment set.
+	if not questNeeds then questNeeds = BuildQuestNeeds() end
 	local title = itemID and questNeeds.ids[itemID]
 	if title then return title end
 	local name = type(itemLink) == "string" and itemLink:match("%[(.-)%]")
-	return name and questNeeds.names[name]
+	if not name then return nil end
+	-- A crafting quality shows as an icon behind the name.
+	return questNeeds.names[(name:gsub("%s*|A.-|a", ""))]
 end
 
 -- Whether Poor (grey) items are auto-sold (gates the native bulk pass, the
@@ -1918,6 +1918,26 @@ local function EvaluateBagSlotDecision(...)
 	return false, "decision failed", nil, nil
 end
 
+-- Counts a tried sale once its item has left the slot. Returns whether it has.
+local function ConfirmSale(sessionKey)
+	local sale = triedSales[sessionKey]
+	local slotInfo = C_Container.GetContainerItemInfo(sale.bag, sale.slot)
+	if slotInfo and slotInfo.itemID == sale.itemID then return false end
+
+	triedSales[sessionKey] = nil
+	soldThisSession[sessionKey] = true
+	consecutiveSellFailures = 0
+	if sale.itemData then
+		AddSaleToReport(sale.itemData, sale.priceSource)
+		JustJunk.Utils.Debug("Item", string.format("SOLD %s: %s", sale.itemData.itemLink, sale.reason))
+	end
+	return true
+end
+
+local function ConfirmSales()
+	for sessionKey in pairs(triedSales) do ConfirmSale(sessionKey) end
+end
+
 -- Moves the scan on from this slot unless its sale is to be tried again. Returns whether
 -- something was sold or tried, then whether the slot was locked.
 local function ProcessSellSessionSlot(bag, slot)
@@ -1954,24 +1974,15 @@ local function ProcessSellSessionSlot(bag, slot)
 	if CursorHasItem and CursorHasItem() then ClearCursor() end
 
 	if used then
-		local postInfo = C_Container.GetContainerItemInfo(bag, slot)
-		local postItemID = postInfo and postInfo.itemID
-
-		if postItemID ~= slotInfo.itemID then
-			soldThisSession[sessionKey] = true
-			sellRetryCounts[sessionKey] = nil
-			consecutiveSellFailures = 0
-			if itemData then
-				AddSaleToReport(itemData, priceSource)
-				JustJunk.Utils.Debug("Item", string.format("SOLD %s: %s", itemData.itemLink, reason))
-			end
-			return true, false
-		end
+		triedSales[sessionKey] = { bag = bag, slot = slot, itemID = slotInfo.itemID,
+			itemData = itemData, priceSource = priceSource, reason = reason }
+		if ConfirmSale(sessionKey) then return true, false end
 	end
 
 	sellRetryCounts[sessionKey] = (sellRetryCounts[sessionKey] or 0) + 1
 	if sellRetryCounts[sessionKey] >= MAX_UNCONFIRMED_SELL_RETRIES then
 		soldThisSession[sessionKey] = true
+		triedSales[sessionKey] = nil
 		consecutiveSellFailures = consecutiveSellFailures + 1
 		if consecutiveSellFailures >= MAX_CONSECUTIVE_SELL_FAILURES then
 			sellSessionAborted = true
@@ -1988,6 +1999,8 @@ end
 
 function JustJunk.ItemEngine.SellNextItem()
 	if sellSessionAborted then return false end
+
+	ConfirmSales()
 
 	local hasLockedItems = false
 
@@ -2017,6 +2030,7 @@ end
 function JustJunk.ItemEngine.ResetSellSession()
 	soldThisSession = {}
 	sellRetryCounts = {}
+	triedSales = {}
 	lockedRescans = 0
 	consecutiveSellFailures = 0
 	sellSessionAborted = false
@@ -2026,6 +2040,7 @@ function JustJunk.ItemEngine.ResetSellSession()
 end
 
 function JustJunk.ItemEngine.GetSellSessionReport()
+	ConfirmSales()
 	return sessionReport
 end
 
