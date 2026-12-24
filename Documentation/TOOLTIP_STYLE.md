@@ -60,7 +60,7 @@ Keep: `unknown value`, `AH value loading`, `no price source`, `couldn't check` (
 `recovery drink`, `bandage`, `best you have`, `to disenchant`, `disenchant for skill`, `fishing gear`,
 `class reagent`, `essential item`, `currency`, `for your alts`. Gear keeps with no JustGear line:
 `upgrade`, `upgrade, once usable`, `your call` (the scorer can't value an effect),
-`near your item level` (Retail).
+`near your item level` (Retail), `<Role> gear` (another role ticked in JustGear, `Tank gear`).
 
 Note: `update AH values`, after the reason, when the verdict rested on an auction value that is
 missing (a price source that prices this kind of item is installed, none has a price, and no

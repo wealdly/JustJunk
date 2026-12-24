@@ -3,7 +3,8 @@
 ----------------------------------------------------------------------
 
 local addonName, JustJunk = ...
-JustJunk.ItemEngine = {}
+-- KEEPS_OTHER_ROLES: read by JustGear, which warns that an older JustJunk ignores otherRole.
+JustJunk.ItemEngine = { KEEPS_OTHER_ROLES = true }
 
 local C_Container = C_Container
 local C_Item = C_Item
@@ -1386,6 +1387,10 @@ local function CheckItemLevel(itemData)
 				return false, "Forever gear-score upgrade once you can use it"
 			end
 			return false, "Forever gear-score upgrade"
+		end
+		-- Another role the player told JustGear to keep gear for.
+		if result.otherRole then
+			return false, "gear for your " .. tostring(result.otherRole) .. " role"
 		end
 		if result.status == "not_upgrade" and result.isUpgrade == false then
 			return true, "confirmed Forever gear-score non-upgrade"

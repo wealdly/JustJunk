@@ -110,6 +110,7 @@ local GEAR_TEXT = {
 }
 
 local GEAR_PATTERNS = {
+	{ "^gear for your (.+) role$", "%1 gear" },
 	-- Also the scorer-fallback form "<scorer reason>; below safety threshold (...)".
 	{ "below safety threshold", "low item level" },
 	{ "^within safety margin %(", "near your item level" },

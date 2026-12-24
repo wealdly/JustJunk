@@ -28,6 +28,7 @@ than a false keep.
 | No scorer (neither addon loaded) | Keeps non-grey gear, except armor whose proficiency is not known yet (sellable as "armor you can't wear yet"); `/jj status` shows "Gear scoring: unavailable" |
 | `EvaluateItem` errors, or returns a non-table | Keeps; debug line under the `Item` category |
 | `status == "upgrade"` | Keeps (reason mentions `requirementsNotMet` when set) |
+| `otherRole` set | Keeps (`"gear for your Tank role"`): the player asked JustGear to keep gear for that role too |
 | `status == "not_upgrade"` and `isUpgrade == false` | Sellable as a confirmed non-upgrade |
 | `reason` is `"no hand free for this off-hand item"`, `"off-role primary stats not evaluated"` or `"off-hand requires a different main hand"` (`SCORER_FALLBACK_REASONS`) | Falls back to the item-level margin; sellable only when that says below margin |
 | Any other result (for example `status == "unknown"`, which includes combat) | Keeps |
