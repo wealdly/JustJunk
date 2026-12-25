@@ -34,6 +34,7 @@ When in doubt, it keeps: if no price addon is there to value an item, or its typ
 - Consumables you have outgrown (required level 10 or more below yours, with a better one of the same type in your bags) lose their automatic keeps and need four times the usual auction profit to stay. Crafting materials have no level rule
 - Account-bound (BoA, BoW) items are kept unless they're grey; a warbound-until-equipped piece counts as your own once you equip it
 - Reagents and enchanting materials are evaluated alongside trade goods; soulbound crafting materials are protected
+- Drops you can still trade to your group are kept until the trade time runs out. On WoW Forever they are judged like your other gear as soon as you leave the group, or when no one else's class in it can ever use them
 - Collectibles are protected: toys, mounts, companion pets, currency, and housing decor are never sold
 - Session sale summary on completion (items sold and total vendor value)
 

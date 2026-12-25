@@ -3713,6 +3713,162 @@ tests["only refusals in a row stop the sell pass"] = function()
 	assert(tried[3] and not tried[4], "a vendor that refuses everything is left alone after three")
 end
 
+-- A soulbound drop still inside its group trade window, and a group of the given classes
+-- (class IDs; false for one that can't be read), the player among them in a raid.
+local function TradeableDrop(e, slot, classID, subClass, equipSlot)
+	local bagSlot = PutItemOf(e, slot, 800 + slot, classID, subClass, 300, 2)
+	local item = e.items[bagSlot.hyperlink]
+	bagSlot.bound, bagSlot.tradeTimer = true, true
+	item.bindType, item.equipSlot = 1, equipSlot
+	return bagSlot, item
+end
+
+local function InGroupWith(e, classes, raid)
+	e.IsInGroup = function() return classes ~= nil end
+	e.IsInRaid = function() return raid == true end
+	e.GetNumGroupMembers = function() return classes and #classes + 1 or 0 end
+	e.UnitIsUnit = function(unit) return unit == "raid1" end
+	e.UnitClass = function(unit)
+		if unit == "player" or unit == "raid1" then return "Mage", "MAGE", 8 end
+		local index = tonumber(unit:match(raid and "^raid(%d+)$" or "^party(%d+)$"))
+		local class = classes[raid and index - 1 or index]
+		if class then return "Class", "CLASS", class end
+	end
+end
+
+tests["a drop nobody left in the group can use is not held for its trade window"] = function()
+	local WARRIOR, PRIEST, ROGUE = 1, 5, 4
+	for _, case in ipairs({
+		{ "nobody to trade with", nil, true },
+		{ "no plate wearer", { PRIEST, ROGUE }, true },
+		{ "a warrior", { PRIEST, WARRIOR }, false },
+		{ "a class that can't be read", { PRIEST, false }, false },
+		{ "a raid without plate wearers", { PRIEST, ROGUE }, true, true },
+		{ "a raid with a warrior last", { PRIEST, WARRIOR }, false, true },
+		{ "alone in a group", {}, true },
+	}) do
+		local e = NewEnvironment(true)
+		TradeableDrop(e, 1, 4, 4, "INVTYPE_CHEST") -- plate, on a mage
+		InGroupWith(e, case[2], case[4])
+		local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+		assert(sell == case[3], case[1] .. ": " .. tostring(reason))
+		if not sell then assert(reason == "still tradeable with your group", case[1] .. ": " .. reason) end
+	end
+end
+
+tests["the trade window still holds what someone may want"] = function()
+	local function Held(forever, classes, setup, classID, subClass)
+		local e = NewEnvironment(forever)
+		local slot, item = TradeableDrop(e, 1, classID or 4, subClass or 4, "INVTYPE_CHEST")
+		InGroupWith(e, classes)
+		if setup then setup(e, slot, item) end
+		local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+		return not sell and reason == "still tradeable with your group"
+	end
+	assert(not Held(true, { 5 }), "plate beside a priest")
+	assert(Held(false, { 5 }) and Held(false, nil), "Retail holds everything: anyone can collect the look")
+	local raid = NewEnvironment(true)
+	TradeableDrop(raid, 1, 2, 19, "INVTYPE_RANGEDRIGHT") -- a wand: only the player, a mage, can use it
+	InGroupWith(raid, { 1, 4 }, true)
+	assert(select(2, raid.jj.ItemEngine.GetBagSlotDecision(0, 1)) ~= "still tradeable with your group",
+		"the player's own class does not count")
+	assert(Held(true, { 5 }, nil, 4, 0), "a ring or cloak suits every class")
+	assert(Held(true, { 1 }, nil, 4, 1), "a warrior can wear cloth")
+	assert(Held(true, { 5 }, nil, 9, 0), "a recipe has no class rule")
+	assert(Held(true, { 5 }, function(e) e.GetNumGroupMembers = function() return 0 end end), "a roster that is not there yet")
+	assert(Held(true, { 5 }, function(e) e.UnitClass = function() error("restricted") end end), "a class the game hides")
+	assert(Held(true, { 5 }, function(e) e.IsInGroup = nil end), "a group function that is gone")
+	assert(Held(true, { 5 }, function(_, _, item) item.uncached = true end), "an item the game has not loaded")
+
+	-- Never destroyed to make room, whoever is in the group.
+	local e = NewEnvironment(true)
+	TradeableDrop(e, 1, 4, 4, "INVTYPE_CHEST")
+	InGroupWith(e, nil)
+	assert(not e.jj.ItemEngine.FindLowestValueJunkForLoot(e.AddLoot(2, 100000, 1, 100000), 1))
+	assert(not e.jj.ItemEngine.FindLowestValueJunkForCleanup())
+	-- Every other protection still applies.
+	e.settings.forceKeepItems[801] = true
+	local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+	assert(not sell and reason == "manually kept", tostring(reason))
+end
+
+-- A vendor that asks before it ends a trade timer: the item waits on the cursor.
+local function AskingVendor(e, refuses)
+	e.asked = 0
+	e.C_Container.UseContainerItem = function(bag, slot)
+		if e.cursor then e.cursorWasBusy = true end
+		if e.bags[bag][slot].tradeTimer then
+			e.asked = e.asked + 1
+			e.C_Container.PickupContainerItem(bag, slot)
+		else
+			e.bags[bag][slot] = nil
+		end
+	end
+	e.SellCursorItem = function() if not refuses then e.soldFromCursor, e.cursor = e.cursor.itemID, nil end end
+end
+
+tests["the vendor's trade timer question is answered for the item being sold"] = function()
+	local e = NewEnvironment(true)
+	TradeableDrop(e, 1, 4, 4, "INVTYPE_CHEST")
+	e.Put(0, 2, 2, 10)
+	InGroupWith(e, nil)
+	AskingVendor(e)
+	e.jj.ItemEngine.ResetSellSession()
+	for _ = 1, 20 do if not e.jj.ItemEngine.SellNextItem() then break end end
+	assert(e.soldFromCursor == 801 and e.asked == 1 and not e.bags[0][1] and not e.bags[0][2])
+	assert(e.jj.ItemEngine.GetSellSessionReport().soldCount == 2)
+end
+
+tests["an item the player holds is never sold in place of a drop"] = function()
+	local e = NewEnvironment(true)
+	TradeableDrop(e, 1, 4, 4, "INVTYPE_CHEST")
+	e.Put(0, 2, 2, 0, 1, 3)
+	InGroupWith(e, nil)
+	AskingVendor(e)
+	e.C_Container.PickupContainerItem(0, 2)
+	e.jj.ItemEngine.ResetSellSession()
+	for _ = 1, 20 do if not e.jj.ItemEngine.SellNextItem() then break end end
+	assert(e.soldFromCursor == 801 and e.bags[0][2] and not e.cursor and not e.cursorWasBusy)
+
+	-- The vendor put nothing, or something else, on the cursor.
+	e = NewEnvironment(true)
+	TradeableDrop(e, 1, 4, 4, "INVTYPE_CHEST")
+	InGroupWith(e, nil)
+	AskingVendor(e)
+	e.C_Container.UseContainerItem = function() e.cursor, e.cursorBag, e.cursorSlot = { itemID = 5, hyperlink = "item:5" }, 0, 9 end
+	e.jj.ItemEngine.ResetSellSession()
+	for _ = 1, 20 do if not e.jj.ItemEngine.SellNextItem() then break end end
+	assert(not e.soldFromCursor and e.bags[0][1])
+end
+
+tests["drops a vendor won't take do not end the sale"] = function()
+	for _, missing in ipairs({ false, true }) do
+		local e = NewEnvironment(true)
+		for slot = 1, 4 do TradeableDrop(e, slot, 4, 4, "INVTYPE_CHEST") end
+		e.Put(0, 5, 5, 10)
+		InGroupWith(e, nil)
+		AskingVendor(e, true)
+		if missing then e.SellCursorItem = nil end
+		e.jj.ItemEngine.ResetSellSession()
+		for _ = 1, 50 do if not e.jj.ItemEngine.SellNextItem() then break end end
+		for slot = 1, 4 do assert(e.bags[0][slot], "slot " .. slot .. " is back in the bag") end
+		assert(not e.bags[0][5] and not e.cursor, "the rest is sold")
+		assert(e.jj.ItemEngine.GetSellSessionReport().soldCount == 1)
+	end
+end
+
+tests["bag markers follow the group on WoW Forever"] = function()
+	for _, forever in ipairs({ true, false }) do
+		local e = NewEnvironment(forever)
+		local repaints = 0
+		e.jj.BagMarkers = { UpdateAll = function() repaints = repaints + 1 end }
+		e.jj.ItemEngine.Initialize()
+		repaints = 0
+		e.Fire("GROUP_ROSTER_UPDATE")
+		assert((repaints > 0) == forever)
+	end
+end
+
 tests["items stay when equipment sets or the quest log can't be read"] = function()
 	for _, broken in ipairs({ "GetEquipmentSetIDs", "GetItemIDs", "GetNumQuestLogEntries" }) do
 		local e = NewEnvironment()

@@ -20,6 +20,7 @@
 
 - When a price addon or the combat helper breaks after an update, the items JustJunk can no longer judge are kept instead of sold (the tooltip shows `keep (couldn't check)`), and the rest of your bags is still handled. If QuestieDB breaks, items named in your quest log are still kept. `/jj status` now tells a price addon that isn't installed from one whose prices JustJunk can't read.
 - Items you marked to always sell now count in the sale summary, and so do sales the server takes a moment to confirm.
+- WoW Forever: a soulbound drop you can still trade to your group is no longer held for the whole two hours when nobody could use it. Once you are not in a group, or no one else's class in it can ever use the item, JustJunk judges it like your other gear, so one that is no upgrade is sold. Cloth, cloaks and jewelry suit every class and stay while you are grouped. Buying an item back may not bring its trade time back.
 - After a sale, your bags are tidied once the sold items have really left them, so no gaps stay behind.
 - A few refused items scattered through your bags no longer end the sale early. JustJunk still stops when a vendor refuses three in a row.
 - Retail: an item with a crafting quality that a quest asks for is now kept.

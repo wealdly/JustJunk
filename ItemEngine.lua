@@ -411,6 +411,18 @@ local FOREVER_ARMOR_CLASS_MASK = {
 	[9] = 64,     -- Totems (Shaman)
 }
 
+-- Whether Forever's proficiency table rules this item out for a class, whatever its level.
+local function IsBarredOnForever(itemClassID, subClassID, classID)
+	if type(classID) ~= "number" or classID < 1 then return false end
+	local mask
+	if itemClassID == JustJunk.ITEM_CLASS.WEAPON then
+		mask = FOREVER_WEAPON_CLASS_MASK[subClassID]
+	elseif itemClassID == JustJunk.ITEM_CLASS.ARMOR then
+		mask = FOREVER_ARMOR_CLASS_MASK[subClassID]
+	end
+	return mask ~= nil and math.floor(mask / 2 ^ (classID - 1)) % 2 == 0
+end
+
 local function IsNeverUsableByClass(itemData)
 	local isWeapon = itemData.classID == JustJunk.ITEM_CLASS.WEAPON
 	if not isWeapon and itemData.classID ~= JustJunk.ITEM_CLASS.ARMOR then return false end
@@ -418,9 +430,7 @@ local function IsNeverUsableByClass(itemData)
 	if isWeapon and itemData.subClassID == WAND_SUBCLASS and class and not WAND_CLASSES[class] then
 		return true
 	end
-	if not JustJunk.IS_FOREVER or type(classID) ~= "number" or classID < 1 then return false end
-	local mask = (isWeapon and FOREVER_WEAPON_CLASS_MASK or FOREVER_ARMOR_CLASS_MASK)[itemData.subClassID]
-	return mask ~= nil and math.floor(mask / 2 ^ (classID - 1)) % 2 == 0
+	return JustJunk.IS_FOREVER and IsBarredOnForever(itemData.classID, itemData.subClassID, classID)
 end
 
 -- The game's red (RED_FONT_COLOR is 1, 0.125, 0.125).
@@ -1815,9 +1825,8 @@ local function HasRefundWindow(bag, slot)
 	return (info.itemCount or 0) > 0 or (info.money or 0) > 0 or (info.currencyCount or 0) > 0
 end
 
--- Loot still inside its group trade window. Vendoring one raises a confirmation
--- prompt only the player can answer, and the sale would strip the trade timer,
--- so it is held back until the window expires. Resolved once: if the enum field
+-- Loot still inside its group trade window. Selling it would end that window, so it is
+-- held back while someone may want it (see IsHeldForTrade). Resolved once: if the enum field
 -- is ever renamed the check just stops applying rather than keeping every item.
 local TRADE_TIME_LINE = Enum and Enum.TooltipDataLineType and Enum.TooltipDataLineType.TradeTimeRemaining
 
@@ -1826,6 +1835,35 @@ local function HasTradeTimer(bag, slot)
 
 	local ok, lines = pcall(TooltipUtil.FindLinesFromGetter, { TRADE_TIME_LINE }, "GetBagItem", bag, slot)
 	return ok and lines ~= nil and #lines > 0
+end
+
+-- Whether someone else in the group may want the item: true unless every other member's class
+-- can never use it, or nobody else is there. Anything that can't be read counts as wanted.
+local function MayGroupWantItem(itemLink)
+	local ok, wanted = pcall(function()
+		if not IsInGroup() then return false end
+		local memberCount = GetNumGroupMembers()
+		if memberCount < 1 then return true end
+		local itemClassID, subClassID = select(12, C_Item.GetItemInfo(itemLink))
+		local inRaid = IsInRaid()
+		-- Party units leave the player out; raid units include them.
+		for i = 1, inRaid and memberCount or memberCount - 1 do
+			local unit = (inRaid and "raid" or "party") .. i
+			if not (inRaid and UnitIsUnit(unit, "player")) then
+				local _, _, classID = UnitClass(unit)
+				if not IsBarredOnForever(itemClassID, subClassID, classID) then return true end
+			end
+		end
+		return false
+	end)
+	return not ok or wanted
+end
+
+-- Retail holds every such item for the whole window: any character there can collect its
+-- appearance, so no class rule says that nobody wants it.
+local function IsHeldForTrade(bag, slot, slotInfo, options)
+	if not HasTradeTimer(bag, slot) then return false end
+	return not JustJunk.IS_FOREVER or options.forLoot or MayGroupWantItem(slotInfo.hyperlink)
 end
 
 local function DecideBagSlot(bag, slot, slotInfo, options)
@@ -1849,7 +1887,7 @@ local function DecideBagSlot(bag, slot, slotInfo, options)
 		return false, "refundable purchase", nil, nil
 	end
 
-	if HasTradeTimer(bag, slot) then
+	if IsHeldForTrade(bag, slot, slotInfo, options) then
 		return false, "still tradeable with your group", nil, nil
 	end
 
@@ -1977,7 +2015,18 @@ local function ProcessSellSessionSlot(bag, slot)
 	-- A manual sell override is decided without item data; the sale report needs it.
 	itemData = itemData or JustJunk.Utils.SafeCall(CreateItemData, bag, slot, slotInfo)
 
+	-- The vendor asks before it ends a trade timer, with the item on the cursor. The decision
+	-- above already settled that, so answer yes, for this item only: whatever the player holds
+	-- goes back to its slot first.
+	local hasTradeTimer = HasTradeTimer(bag, slot)
+	if hasTradeTimer and CursorHasItem and CursorHasItem() then ClearCursor() end
 	local used = pcall(C_Container.UseContainerItem, bag, slot)
+	if hasTradeTimer and used and SellCursorItem then
+		local cursorType, cursorID, cursorLink = GetCursorInfo()
+		if cursorType == "item" and cursorID == slotInfo.itemID and cursorLink == slotInfo.hyperlink then
+			pcall(SellCursorItem)
+		end
+	end
 	if CursorHasItem and CursorHasItem() then ClearCursor() end
 
 	if used then
@@ -1990,7 +2039,8 @@ local function ProcessSellSessionSlot(bag, slot)
 	if sellRetryCounts[sessionKey] >= MAX_UNCONFIRMED_SELL_RETRIES then
 		soldThisSession[sessionKey] = true
 		triedSales[sessionKey] = nil
-		consecutiveSellFailures = consecutiveSellFailures + 1
+		-- A trade timer sale can fail on its confirmation, which says nothing about the vendor.
+		if not hasTradeTimer then consecutiveSellFailures = consecutiveSellFailures + 1 end
 		if consecutiveSellFailures >= MAX_CONSECUTIVE_SELL_FAILURES then
 			sellSessionAborted = true
 			JustJunk.Utils.Debug("Item", "Stopping sell pass: this vendor refused several items in a row")
@@ -2343,6 +2393,8 @@ function JustJunk.ItemEngine.Initialize()
 	invalidationFrame:RegisterEvent("NEW_RECIPE_LEARNED")
 	invalidationFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 	invalidationFrame:RegisterEvent("BAG_UPDATE_DELAYED")
+	-- Who is in the group decides which tradeable drops are held; no bag update follows.
+	if JustJunk.IS_FOREVER then invalidationFrame:RegisterEvent("GROUP_ROSTER_UPDATE") end
 	local function OnGearScoringChanged()
 		if JustJunk.BagMarkers then JustJunk.BagMarkers.UpdateAll() end
 	end
@@ -2354,6 +2406,8 @@ function JustJunk.ItemEngine.Initialize()
 		elseif event == "BAG_UPDATE_DELAYED" then
 			-- Which consumable is best follows the bags.
 			bestConsumables = nil
+		elseif event == "GROUP_ROSTER_UPDATE" then
+			if JustJunk.BagMarkers then JustJunk.BagMarkers.UpdateAll() end
 		elseif event == "SKILL_LINES_CHANGED" then
 			playerProfessions = nil
 		elseif event == "EQUIPMENT_SETS_CHANGED" then
