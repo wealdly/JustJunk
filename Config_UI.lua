@@ -413,18 +413,29 @@ local function AddMaterialOptions(args, sellingArgs)
 	sellingArgs.keepCraftingMaterials = Bind("merchant", "keepCraftingMaterials", {
 		type = "toggle",
 		name = "Keep Materials for My Professions",
-		desc = "Keep crafting materials your professions use: the reagents of every recipe, learned or not, since a recipe you can still learn will level the profession too. On WoW Forever JustJunk knows them from the start; on Retail, open each profession window once so it learns them. It also keeps the material types each profession crafts with (cloth for Tailoring and, on WoW Forever, First Aid, raw meat and fish for Cooking, herbs for Alchemy, and so on), which covers professions whose window you have not opened yet. Cooking materials (raw meat and fish) are kept even before you learn it, since every character can, and so is cloth for First Aid on WoW Forever. On by default.",
+		desc = "Keep crafting materials your professions use: the reagents of every recipe, learned or not, since a recipe you can still learn will level the profession too. On WoW Forever JustJunk knows them from the start; on Retail, open each profession window once so it learns them. It also keeps the material types each profession crafts with (cloth for Tailoring and, on WoW Forever, First Aid, raw meat and fish for Cooking, herbs for Alchemy, and so on), which covers professions whose window you have not opened yet. Cooking materials (raw meat and fish) are kept even before you learn it, since every character can, and so is cloth for First Aid on WoW Forever. Lean Bags (WoW Forever) keeps only part of all these; its description says which. On by default.",
 		width = "full",
 		order = 2.2,
 	})
 	args.levelingMaterialsOnly = Bind("merchant", "levelingMaterialsOnly", {
 		type = "toggle",
 		name = "Leveling Mode: Only Materials That Give Skill",
-		desc = "Keep only materials a recipe can still give you skill points for, learned or not, judged against your current skill. Recipes that have turned grey stop counting as you level. Needs each profession window opened once; until then, and for Cooking (and First Aid on WoW Forever) before you learn them, materials are kept as usual. Off by default.",
+		desc = "Keep only materials that can still give you skill points, through any recipe, learned or not, or through what is made from them (ore for bars, hides for cured hides). Recipes that have turned grey stop counting as you level. Cooking materials (and First Aid's on WoW Forever) are kept as usual until you learn it. On Retail each profession window must be opened once; until then its materials are kept as usual. Off by default.",
 		width = "full",
 		order = 4.5,
-		disabled = function() return Get("merchant", "keepCraftingMaterials") == false end,
+		disabled = function()
+			return Get("merchant", "keepCraftingMaterials") == false or (JustJunk.IS_FOREVER and Get("merchant", "leanBags") == true)
+		end,
 	})
+	if JustJunk.IS_FOREVER then
+		sellingArgs.leanBags = Bind("merchant", "leanBags", {
+			type = "toggle",
+			name = "Lean Bags",
+			desc = "Sell more of what you are unlikely to use soon. Crafting materials are kept only for recipes that still give skill, now or within about 75 points, directly or through what is made from them. Cheap supplies that vendors sell (vials, thread, dyes, spices) are not kept, and neither is a material only one or two such recipes use, until you have enough for 5 crafts, counting your bank. Buff food is kept only when it is your best for its stat, and food and drink 10 or more levels below you is not kept once fewer than 10 are left. What is no longer kept still stays when it is worth auctioning, by the number you carry. Materials for quests you have not accepted, and for your other characters, can be sold. On by default.",
+			width = "full",
+			order = 2.3,
+		})
+	end
 	args.materialProfessions = {
 		type = "multiselect",
 		name = "Keep Materials For (This Character)",
@@ -546,6 +557,7 @@ for _, path in ipairs({
 	"general.interface.showDecisionTooltips",
 	"selling.behavior.sellGreyJunk", "selling.behavior.replaceJunkWhenFull", "selling.behavior.cleanupJunk",
 	"selling.behavior.enableGear", "selling.behavior.keepCraftingMaterials",
+	"selling.behavior.leanBags",
 }) do
 	BASIC[path] = true
 end

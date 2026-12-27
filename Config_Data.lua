@@ -36,7 +36,7 @@ JustJunk.ConfigData.CATEGORY_CONFIGS = {
 		thresholdKey = "consumableItemKeepAbove",
 		perItem = true,
 		desc = "Sell low-value consumables and related items.",
-		thresholdDesc = "Keep consumables whose AH profit per item, after the AH cut, vendor price and Auction Logistics costs (shared over the stack), is above this, and whose slot makes what a full stack (up to 20) would. Ones you have outgrown (required level 10 or more below yours, with a better one of the same type in your bags) need four times as much. Your best food, drink, bandage and potion of each type is always kept, every stack of it. Consumables your price addon has no price for are sold; with no price addon for them, they are kept.",
+		thresholdDesc = "Keep consumables whose AH profit per item, after the AH cut, vendor price and Auction Logistics costs (shared over the stack), is above this, and whose slot makes what a full stack (up to 20) would. Ones you have outgrown (required level 10 or more below yours, with a better one of the same type in your bags) need four times as much. Your best food, drink, bandage and potion of each type is always kept, every stack of it" .. (IS_FOREVER and " (Lean Bags lets go of the last few of outgrown food and drink)" or "") .. ". Consumables your price addon has no price for are sold; with no price addon for them, they are kept.",
 	},
 	{
 		key = "TradeGoods",
@@ -46,7 +46,7 @@ JustJunk.ConfigData.CATEGORY_CONFIGS = {
 		thresholdKey = "tradeGoodItemKeepAbove",
 		perItem = true,
 		desc = "Sell low-value trade goods and reagents.",
-		thresholdDesc = "Keep trade goods whose AH profit per item, after the AH cut, vendor price and Auction Logistics costs, is above this, and whose slot makes what a full stack (up to 20) would. The costs of a listing, and the slot's worth, are shared over a full stack for materials you can gather or craft (they build back up), and over only the units you carry for others. Trade goods your price addon has no price for are sold; with no price addon for them, they are kept.",
+		thresholdDesc = "Keep trade goods whose AH profit per item, after the AH cut, vendor price and Auction Logistics costs, is above this, and whose slot makes what a full stack (up to 20) would. The costs of a listing, and the slot's worth, are shared over a full stack for materials you can gather or craft (they build back up), and over only the units you carry for others" .. (IS_FOREVER and " and with Lean Bags" or "") .. ". Trade goods your price addon has no price for are sold; with no price addon for them, they are kept.",
 	},
 	{
 		key = "Recipes",
@@ -104,19 +104,22 @@ JustJunk.ConfigData.defaults = {
 			-- open it; on WoW Forever also shipped, see ForeverReagents.lua), plus the
 			-- material types that profession crafts with.
 			keepCraftingMaterials = true,
-			-- Leveling mode: of professions whose window has been read, keep only
-			-- materials a recipe (learned or not) can still give skill for.
+			-- Leveling mode: keep only materials that can still lead to a skill point, through
+			-- any recipe, learned or not (on Retail, of professions whose window has been read).
 			levelingMaterialsOnly = false,
+			-- Lean Bags (WoW Forever only): keep only materials worth holding for a recipe near
+			-- your skill, and let go of food and drink you have outgrown or hardly have any of.
+			leanBags = IS_FOREVER,
 
 			-- Per category: enable, highest quality eligible to sell, and the AH profit
 			-- (copper) above which the item is kept. Gear and recipes are judged per
 			-- sale; consumables and trade goods per item, so one value suits any stack
 			-- size, and the slot must also clear what a full stack of up to 20 would
 			-- (SLOT_WORTH_UNITS). Forever values fit what a leveling character actually
-			-- posts (Nov 2026 posting history).
+			-- posts (Nov and Dec 2026 posting history: gear made either under 1s or over 7s).
 			enableGear = true,
 			maxGearQuality = 4,
-			gearKeepAbove = IS_FOREVER and 20 or 7500000, -- 20c / 750g
+			gearKeepAbove = IS_FOREVER and 300 or 7500000, -- 3s / 750g
 
 			enableConsumables = true,
 			maxConsumableQuality = 1,

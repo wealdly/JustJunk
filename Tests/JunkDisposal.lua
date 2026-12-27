@@ -184,6 +184,8 @@ local function NewEnvironment(forever)
 		RegisterSettingListener = function() end,
 	}
 	env.settings = profile.merchant
+	-- On by default on WoW Forever; the tests of the other rules run without it.
+	env.leanBagsDefault, env.settings.leanBags = env.settings.leanBags, false
 	Load("Utils")
 	Load("ForeverReagents")
 	Load("MarketEngine")
@@ -1866,7 +1868,7 @@ tests["forever keeps what a leveling character would post"] = function()
 	LoadRealConfig(e)
 	local slider = e.jj.ConfigUI.CreateSellingOptions().args.gear.args.gearKeepAbove
 	assert(slider.name == "Keep if AH Profit Above (Silver)", slider.name)
-	assert(slider.step == 0.05 and slider.get() == 0.2, "Forever sliders show silver in 5c steps")
+	assert(slider.step == 0.05 and slider.get() == 3, "Forever sliders show silver in 5c steps")
 	local time = e.jj.ConfigUI.CreateSellingOptions().args.logistics.args.goldPerHour
 	assert(time.name == "Your Time (Silver per Hour)" and time.get() == 25)
 end
@@ -2387,6 +2389,7 @@ tests["leveling mode keeps only materials that can still give skill"] = function
 	local function Kept(slot) return not e.jj.ItemEngine.GetBagSlotDecision(0, slot) end
 	assert(Kept(1) and Kept(2) and Kept(3) and Kept(4) and Kept(5) and Kept(6), "normal mode keeps every reagent and type")
 	e.jj.ConfigModule.Set("merchant", "levelingMaterialsOnly", true)
+	assert((e.settings.craftProducts == nil) == e.jj.IS_FOREVER, "WoW Forever ships the products")
 	assert(Kept(1), "still gives skill")
 	assert(not Kept(2), "grey recipe")
 	assert(Kept(3), "a recipe you can still learn counts")
@@ -2401,6 +2404,298 @@ tests["leveling mode keeps only materials that can still give skill"] = function
 	e.crafterRank = 75
 	e.Fire("SKILL_LINES_CHANGED")
 	assert(not Kept(1) and Kept(3), "recipes turn grey as you level")
+end
+
+-- WoW Forever character with the given skills ({ [skillLine] = rank }) and bag stacks
+-- ({ itemID, class, subclass, count, required level }), unpriced and so sold unless kept.
+local FIRST_AID, BLACKSMITHING, LEATHERWORKING, COOKING, MINING, TAILORING, ENGINEERING, ENCHANTING = 129, 164, 165, 185, 186, 197, 202, 333
+local function LeanCharacter(skills, stacks, forever)
+	local e = NewEnvironment(forever ~= false)
+	LoadRealConfig(e)
+	local lines = {}
+	for line in pairs(skills) do lines[#lines + 1] = line end
+	e.GetProfessions = function() return unpack(lines) end
+	e.GetProfessionInfo = function(line) return "skill " .. line, 0, skills[line], 300, 0, 0, line end
+	e.UnitGUID = function() return "Player-1" end
+	e.level = 20
+	e.banked = {}
+	e.C_Item.GetItemCount = function(itemID, includeBank)
+		local count = includeBank and e.banked[itemID] or 0
+		for slot = 1, e.sizes[0] do
+			local info = e.bags[0][slot]
+			if info and info.itemID == itemID then count = count + info.stackCount end
+		end
+		return count
+	end
+	for slot, stack in ipairs(stacks) do
+		local _, item = PutItemOf(e, slot, stack[1], stack[2], stack[3], 5, 1, stack.price, stack[4])
+		item.reqLevel, item.useSpell = stack[5] or 0, stack.useSpell
+	end
+	return e, function(slot) return e.jj.ItemEngine.GetBagSlotDecision(0, slot) end
+end
+
+tests["leveling mode keeps what is made into something that still gives skill"] = function()
+	for _, case in ipairs({
+		-- skills, item, subclass, sold
+		{ { [LEATHERWORKING] = 73 }, 783, 6, false },                       -- Light Hide: curing is grey, cured hides are not
+		{ { [LEATHERWORKING] = 300 }, 783, 6, true },
+		{ { [MINING] = 100, [BLACKSMITHING] = 100 }, 2770, 7, false },      -- Copper Ore: for bars
+		{ { [MINING] = 100 }, 2770, 7, false },                             -- bronze still gives skill
+		{ { [MINING] = 300 }, 2770, 7, true },
+		{ { [MINING] = 300, [ENGINEERING] = 100 }, 2770, 7, false },        -- another profession needs the bars
+	}) do
+		local e, Decide = LeanCharacter(case[1], { { case[2], 7, case[3], 5 } })
+		e.settings.levelingMaterialsOnly = true
+		local sell, reason = Decide(1)
+		assert(sell == case[4], case[2] .. ": " .. tostring(reason))
+	end
+	-- A profession turned off passes nothing on.
+	local e, Decide = LeanCharacter({ [MINING] = 300, [ENGINEERING] = 100 }, { { 2770, 7, 7, 5 } })
+	e.settings.levelingMaterialsOnly = true
+	e.jj.ItemEngine.SetMaterialProfessionKept(ENGINEERING, false)
+	assert(Decide(1), "Engineering is off")
+end
+
+tests["retail leveling mode learns from the window what a material is made into"] = function()
+	local e, Decide = LeanCharacter({ [TAILORING] = 60 }, { { 1, 7, 11, 5 }, { 2, 7, 11, 5 }, { 3, 7, 11, 5 } }, false)
+	e.jj.ItemEngine.Initialize()
+	local recipes = {
+		[10] = { grey = 40, uses = 1, makes = 2 },  -- grey, but 2 is still needed
+		[11] = { grey = 90, uses = 2, makes = 50 },
+		[12] = { grey = 40, uses = 3, makes = 51 }, -- grey, and nothing needs 51
+		[13] = { grey = 40, uses = 51, makes = 3 }, -- which can be turned back
+	}
+	e.C_TradeSkillUI = {
+		GetBaseProfessionInfo = function() return { professionID = TAILORING } end,
+		GetAllRecipeIDs = function() return { 10, 11, 12, 13 } end,
+		GetRecipeInfo = function(id) return { learned = true, canSkillUp = recipes[id].grey > 60,
+			relativeDifficulty = recipes[id].grey > 60 and 1 or 3, maxTrivialLevel = recipes[id].grey } end,
+		GetRecipeSchematic = function(id)
+			return { outputItemID = recipes[id].makes, reagentSlotSchematics = { { reagents = { { itemID = recipes[id].uses } } } } }
+		end,
+	}
+	e.jj.ConfigModule.Set("merchant", "levelingMaterialsOnly", true)
+	e.Fire("TRADE_SKILL_SHOW")
+	e.Tick(1)
+	assert(not Decide(1) and not Decide(2) and Decide(3))
+	local stored = e.settings.craftProducts
+	e.Fire("TRADE_SKILL_SHOW")
+	e.Tick(1)
+	assert(e.settings.craftProducts == stored, "an unchanged reading does not rewrite settings")
+	-- A reading from before products were recorded can't rule anything out.
+	e.settings.craftProducts = nil
+	assert(not Decide(3), "kept until the window is read again")
+end
+
+tests["leveling mode believes the window about a recipe the shipped list lacks"] = function()
+	for _, option in ipairs({ "levelingMaterialsOnly", "leanBags" }) do
+		local e, Decide = LeanCharacter({ [BLACKSMITHING] = 300 }, { { 2318, 7, 6, 20 } })
+		e.settings[option] = true
+		assert(Decide(1))
+		e.settings.craftReagents = { ["Player-1"] = { [BLACKSMITHING] = { [2318] = 310 } } }
+		assert(not Decide(1), option)
+	end
+	-- One the list has too is no news: Lean Bags still finds it too far off.
+	local e, Decide = LeanCharacter({ [COOKING] = 92 }, { { 769, 7, 8, 20 } })
+	e.settings.leanBags = true
+	e.settings.craftReagents = { ["Player-1"] = { [COOKING] = { [769] = 230 } } }
+	assert(Decide(1))
+end
+
+tests["retail leveling mode keeps what is milled or prospected"] = function()
+	local e, Decide = LeanCharacter({ [773] = 60 }, { { 765, 7, 9, 5 }, { 766, 7, 9, 5 } }, false)
+	e.jj.ItemEngine.Initialize()
+	e.jj.ConfigModule.Set("merchant", "levelingMaterialsOnly", true)
+	local salvage = function() return { 765 } end
+	e.C_TradeSkillUI = {
+		GetBaseProfessionInfo = function() return { professionID = 773 } end,
+		GetAllRecipeIDs = function() return { 10, 11 } end,
+		GetRecipeInfo = function() return { learned = true, canSkillUp = true, relativeDifficulty = 1, maxTrivialLevel = 90 } end,
+		GetRecipeSchematic = function(id)
+			if id == 10 then return { recipeType = 2, reagentSlotSchematics = {} } end
+			return { recipeType = 1, outputItemID = 5, reagentSlotSchematics = { { reagents = { { itemID = 4 } } } } }
+		end,
+		GetSalvagableItemIDs = function(id) return salvage(id) end,
+	}
+	local function Read() e.Fire("TRADE_SKILL_SHOW") e.Tick(1) end
+	salvage = function() error("changed") end
+	Read()
+	assert(not Decide(1) and not Decide(2), "herbs stay by type when milling can't be read")
+	salvage = function() return { 765 } end
+	Read()
+	assert(not Decide(1) and Decide(2), "only the herb that is milled")
+	for _, answer in ipairs({ function() error("changed") end, function() return {} end }) do
+		salvage = answer
+		Read()
+		assert(not Decide(1) and not Decide(2), "a partial reading replaces the full one")
+		salvage = function() return { 765 } end
+		Read()
+		assert(Decide(2))
+	end
+end
+
+tests["what a retail profession salvages is not one of its materials outside leveling mode"] = function()
+	local e, Decide = LeanCharacter({ [171] = 60 }, { { 2770, 7, 7, 5 } }, false)
+	e.jj.ItemEngine.Initialize()
+	e.C_TradeSkillUI = {
+		GetBaseProfessionInfo = function() return { professionID = 171 } end,
+		GetAllRecipeIDs = function() return { 10, 11 } end,
+		GetRecipeSchematic = function(id)
+			if id == 10 then return { recipeType = 2, reagentSlotSchematics = {} } end
+			return { recipeType = 1, outputItemID = 5, reagentSlotSchematics = { { reagents = { { itemID = 4 } } } } }
+		end,
+		GetSalvagableItemIDs = function() return { 2770 } end,
+	}
+	e.Fire("TRADE_SKILL_SHOW")
+	e.Tick(1)
+	assert(Decide(1))
+	e.jj.ConfigModule.Set("merchant", "levelingMaterialsOnly", true)
+	assert(not Decide(1))
+end
+
+tests["lean bags keeps materials for recipes near your skill, in useful amounts"] = function()
+	for _, case in ipairs({
+		-- skills, item, class, subclass, count, sold with Lean Bags (always kept without)
+		{ { [COOKING] = 92 }, 2677, 7, 8, 4, true },      -- Boar Ribs: two recipes, too few
+		{ { [COOKING] = 92 }, 2677, 7, 8, 5, false },     -- enough for 5 crafts
+		{ { [COOKING] = 92 }, 769, 7, 8, 20, true },      -- Boar Meat: next recipe is 100 points off
+		{ { [COOKING] = 160 }, 769, 7, 8, 10, false },
+		{ { [COOKING] = 160 }, 769, 7, 8, 9, true },      -- it takes 2 a craft
+		{ { [COOKING] = 125 }, 769, 7, 8, 10, false },    -- yellow at 200: 75 points off
+		{ { [COOKING] = 124 }, 769, 7, 8, 10, true },
+		{ { [COOKING] = 229 }, 769, 7, 8, 10, false },
+		{ { [COOKING] = 230 }, 769, 7, 8, 10, true },     -- grey
+		{ { [ENCHANTING] = 10 }, 10938, 7, 12, 10, false }, -- Lesser Magic Essence: first recipe turns yellow at 75
+		{ { [TAILORING] = 161 }, 2592, 7, 5, 20, true },  -- Wool Cloth: bolts are grey, their next recipes far off
+		{ { [MINING] = 5 }, 3858, 7, 7, 20, true },       -- Mithril Ore: bars it could make are far off too
+		{ { [COOKING] = 60 }, 2678, 7, 11, 20, true },    -- Mild Spices
+		{ { [COOKING] = 160 }, 2692, 7, 11, 20, true },   -- Hot Spices
+		{ { [LEATHERWORKING] = 73 }, 2324, 7, 11, 20, true }, -- Bleach
+		{ { [FIRST_AID] = 80 }, 2592, 7, 5, 1, false },   -- Wool Cloth: three recipes
+		{ { [LEATHERWORKING] = 73 }, 2319, 7, 6, 1, false }, -- Medium Leather: a main material
+		{ { [LEATHERWORKING] = 73 }, 783, 7, 6, 1, false },  -- Light Hide: needed for what it is made into
+		{ { [LEATHERWORKING] = 73 }, 4289, 7, 6, 20, true }, -- Salt: vendors sell it
+		{ { [TAILORING] = 50 }, 2320, 7, 5, 20, true },      -- Coarse Thread
+		{ { [MINING] = 5 }, 2770, 7, 7, 1, false },          -- Copper Ore
+		{ { [COOKING] = 1 }, 4470, 7, 11, 1, false },        -- Simple Wood: campfires
+		{ {}, 2672, 7, 8, 1, true },                         -- wolf meat, Cooking not learned: judged as a beginner's
+		{ {}, 2672, 7, 8, 5, false },
+	}) do
+		local e, Decide = LeanCharacter(case[1], { { case[2], case[3], case[4], case[5] } })
+		local label = case[2] .. " x" .. case[5] .. ": "
+		assert(not Decide(1), label .. "kept without Lean Bags")
+		e.settings.leanBags = true
+		local sell, reason = Decide(1)
+		assert(sell == case[6], label .. tostring(reason))
+	end
+end
+
+tests["lean bags counts every stack, the bank included, and keeps when it can't count"] = function()
+	local e, Decide = LeanCharacter({ [COOKING] = 92 }, { { 2677, 7, 8, 3 }, { 2677, 7, 8, 2 } })
+	e.settings.leanBags = true
+	assert(not Decide(1) and not Decide(2), "3 + 2 is enough")
+	e.bags[0][2] = nil
+	assert(Decide(1))
+	e.banked[2677] = 20
+	assert(not Decide(1), "the rest is banked")
+	e.banked[2677] = nil
+	e.C_Item.GetItemCount = function() return 0 end
+	e.bags[0][1].stackCount = 5
+	assert(not Decide(1), "loot not picked up yet is enough by itself")
+	e.bags[0][1].stackCount = 3
+	assert(Decide(1))
+	e.C_Item.GetItemCount = function() error("changed") end
+	assert(not Decide(1), "unknown count")
+	e.C_Item.GetItemCount = function() return nil end
+	assert(not Decide(1), "no count")
+end
+
+tests["lean bags values a stack by what is in it"] = function()
+	local e, Decide = LeanCharacter({ [COOKING] = 92 }, { { 2677, 7, 8, 1, price = 400 } })
+	e.settings.leanBags, e.settings.goldPerHour = true, 0
+	local sell, reason = Decide(1)
+	assert(sell and reason == "too few to be worth a bag slot", tostring(reason))
+	e.bags[0][1].stackCount = 4
+	sell, reason = Decide(1)
+	assert(not sell and reason:find("worth more on AH", 1, true), tostring(reason))
+end
+
+tests["lean bags lets go of food and drink you have outgrown or don't need"] = function()
+	local wellFed = { [4592] = "attackpower", [5525] = "stamina", [4457] = "stamina", [6657] = "stamina", [13810] = "stamina" }
+	local helper = {
+		GetPrecombatBuffCategory = function(id) return wellFed[id] and "food" or nil end,
+		GetPrecombatBuffItems = function()
+			local list = {}
+			for id, stat in pairs(wellFed) do list[#list + 1] = { id = id, stat = stat } end
+			return list
+		end,
+		GetBestRecoveryItem = function(kind) return kind == "drink" and 1179 or nil end,
+	}
+	local function Food(count, level, id, spell) return { id or 4541, 0, 5, count, level, useSpell = spell or "Food" } end
+	for index, case in ipairs({
+		-- level, stacks, whether the first is sold, and was without Lean Bags
+		{ 22, { Food(9, 5) }, true, false },                                  -- the best left, but few and outgrown
+		{ 22, { Food(10, 5) }, false, false },                                -- a useful amount
+		{ 15, { Food(2, 5) }, true, false },                                  -- 10 levels
+		{ 26, { Food(20, 5), Food(5, 15, 4542) }, false, true },              -- 5 of a higher one don't outgrow it
+		{ 26, { Food(5, 15, 4542), Food(20, 5) }, true, false },
+		{ 14, { Food(2, 5) }, false, false },                                 -- still your tier
+		{ 22, { Food(2, 5, 1179, "Drink") }, true, false },                   -- even as the helper's pick
+		{ 22, { Food(1, 5, 4592, "Nutritious Food") }, true, false },         -- buff food leftover
+		{ 22, { Food(20, 5, 4592, "Nutritious Food") }, false, false },       -- best for its stat
+		{ 22, { Food(20, 15, 5525, "Nutritious Food"), Food(5, 20, 4457, "Nutritious Food") }, true, false }, -- not the best for it
+		{ 22, { Food(1, 1, 6657, "Savory Deviate Delight") }, false, false }, -- does something else
+		{ 8, { Food(5, 1, 6657, "Own Effect"), Food(5, 5, 13810, "Own Effect") }, false, false }, -- not one of a tier
+		{ 22, { Food(2, 0) }, false, false },                                 -- no level to go by
+	}) do
+		local e, Decide = LeanCharacter({}, case[2])
+		e.level = case[1]
+		e.LibStub = function(name) return name == "JustAC-SpellDB" and helper or nil end
+		local sell, reason = Decide(1)
+		assert(sell == case[4], index .. " before: " .. tostring(reason))
+		e.settings.leanBags = true
+		e.now = e.now + 5
+		sell, reason = Decide(1)
+		assert(sell == case[3], index .. " lean: " .. tostring(reason))
+	end
+end
+
+tests["lean bags judges banked buff food against what you carry"] = function()
+	local wellFed = { [5525] = "stamina", [4457] = "stamina" }
+	local helper = {
+		GetPrecombatBuffCategory = function(id) return wellFed[id] and "food" or nil end,
+		GetPrecombatBuffItems = function() return { { id = 5525, stat = "stamina" }, { id = 4457, stat = "stamina" } } end,
+	}
+	local BANK = 7
+	for index, case in ipairs({
+		-- banked id and level, carried id and level, whether the banked one is junk
+		{ 5525, 15, nil, nil, false },
+		{ 5525, 15, 4457, 5, false },
+		{ 4457, 5, 5525, 15, true },
+		{ 5525, 15, 4457, 30, false }, -- not usable yet
+	}) do
+		local e = LeanCharacter({}, case[3] and { { case[3], 0, 5, 20, case[4], useSpell = "Nutritious Food" } } or {})
+		e.level = 22
+		e.LibStub = function(name) return name == "JustAC-SpellDB" and helper or nil end
+		e.bags[BANK], e.sizes[BANK] = e.bags[BANK] or {}, 1
+		local _, item = e.Put(BANK, 1, case[1], 5, 20, 1, 20)
+		item.classID, item.subClass, item.reqLevel, item.useSpell = 0, 5, case[2], "Nutritious Food"
+		e.settings.leanBags = true
+		local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(BANK, 1)
+		assert(sell == case[5], index .. ": " .. tostring(reason))
+	end
+end
+
+tests["lean bags is a WoW Forever setting"] = function()
+	for _, forever in ipairs({ true, false }) do
+		local e, Decide = LeanCharacter({ [COOKING] = 92 }, { { 2677, 7, 8, 1 } }, forever)
+		assert(e.leanBagsDefault == forever, "on by default, on WoW Forever only")
+		local selling = e.jj.ConfigUI.CreateSellingOptions().args
+		assert((selling.behavior.args.leanBags ~= nil) == forever)
+		e.settings.leanBags = true
+		assert(Decide(1) == forever)
+		assert(selling.tradegoods.args.levelingMaterialsOnly.disabled() == forever, "it includes leveling mode")
+	end
 end
 
 tests["unpriced gear with an untrained skill sells once it scores as no upgrade"] = function()
@@ -3955,10 +4250,10 @@ tests["the reagents of a profession are kept before its window was read, and bes
 	assert(Decide(129), "First Aid has no use for it")
 	e.settings.craftReagents = { me = { [164] = { [2840] = true } } }
 	assert(not Decide(164), "a reading with a few recipes only")
-	-- Leveling mode goes by the skill a full reading stored.
+	-- Leveling mode goes by the shipped recipes, read or not.
 	e.settings.levelingMaterialsOnly = true
 	assert(not Decide(164))
-	e.settings.craftReagents = { me = { [164] = { [2318] = 50 } } }
+	rank = 300
 	assert(Decide(164), "no recipe gives skill for it any more")
 	e.settings.levelingMaterialsOnly = false
 	e.settings.skipMaterials = { me = { [164] = true } }

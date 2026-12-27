@@ -120,6 +120,21 @@ local function MerchantBool(key)
 	return JustJunk.ConfigModule.Get("merchant", key) ~= false
 end
 
+-- Lean Bags (WoW Forever only, on by default there: its rules need the shipped recipes and food
+-- list). Narrows the keeps for crafting materials and for food and drink.
+local function LeanBags()
+	return JustJunk.IS_FOREVER and JustJunk.ConfigModule.Get("merchant", "leanBags") == true
+end
+
+-- True when the character carries or banks fewer than `amount` of the item. The bank
+-- counts, so a stack there is not judged by the few in the bags. False when the count is
+-- not known, so nothing is let go on it.
+local function HasFewerThan(itemData, amount)
+	if (itemData.stackCount or 1) >= amount then return false end
+	local ok, owned = pcall(C_Item.GetItemCount, itemData.itemID, true)
+	return ok and type(owned) == "number" and owned < amount
+end
+
 -- Items assigned to an equipment set are never sold: the player put them there
 -- deliberately. Keyed by itemID so it holds in the bank and warband bank too (the
 -- container-based set API only reports the player's bags), which also means a
@@ -633,9 +648,10 @@ end
 -- to a full stack through normal play, so a partial stack still earns its slot -
 -- value it as a full stack. Everything else (a material tied to no profession you
 -- have, or a consumable, which is used up rather than hoarded) is valued by what is
--- actually in the slot, so small one-off stacks get sold.
+-- actually in the slot, so small one-off stacks get sold. Lean Bags values every stack
+-- by what is in it: the materials that build back up are kept for their recipes.
 local function GetValuationStackCount(itemData)
-	if itemData.classID == JustJunk.ITEM_CLASS.TRADEGOOD then
+	if itemData.classID == JustJunk.ITEM_CLASS.TRADEGOOD and not LeanBags() then
 		local skillID = TRADEGOOD_PROFESSION[itemData.subClassID]
 		if skillID and GetPlayerProfessions()[skillID] then
 			return itemData.maxStackSize or 1
@@ -650,7 +666,7 @@ end
 --     not (a recipe you can still learn will level the profession too), read
 --     each time the window opens and stored per character
 --     (craftReagents[guid][skillLine]); this catches reagents of any type;
---   * on WoW Forever, the same list as shipped with the addon (ForeverReagents.lua),
+--   * on WoW Forever, every recipe as shipped with the addon (ForeverReagents.lua),
 --     for a window never opened or only partly read;
 --   * the trade-good types the profession crafts with, which on Retail covers
 --     professions whose window you have not opened yet. Subclass -> base skill
@@ -702,7 +718,20 @@ for _, itemID in ipairs({
 	FOREVER_MAGE_SCROLLS[itemID] = true
 end
 
-local RECIPE_REAGENTS = JustJunk.FOREVER_RECIPE_REAGENTS or {}
+-- The shipped WoW Forever recipes by what they use: skillLine -> reagent -> list of
+-- { yellow, grey, makes, count }. Empty on Retail.
+local RECIPES_USING = {}
+for skillLine, recipes in pairs(JustJunk.FOREVER_RECIPES or {}) do
+	local using = {}
+	for _, recipe in ipairs(recipes) do
+		for i = 4, #recipe, 2 do
+			local itemID = recipe[i]
+			using[itemID] = using[itemID] or {}
+			table.insert(using[itemID], { yellow = recipe[1], grey = recipe[2], makes = recipe[3], count = recipe[i + 1] })
+		end
+	end
+	RECIPES_USING[skillLine] = using
+end
 
 -- This character's entry in a per-character merchant table keyed by GUID.
 local function GetCharacterEntry(key)
@@ -712,13 +741,14 @@ local function GetCharacterEntry(key)
 end
 
 -- Store one profession's scan result for this character under a per-character
--- merchant table (key[guid][skillLine]), only when it changed. A new outer table,
+-- merchant table (key[guid][skillLine]), or forget it (nil), only when it changed. A new outer table,
 -- so the setting listeners see the change and repaint markers.
 local function StoreCharacterSet(key, guid, skillLine, set)
 	local all = JustJunk.ConfigModule.Get("merchant", key) or {}
 	local character = all[guid] or {}
 	local old = character[skillLine]
-	if old and JustJunk.Utils.CountKeys(old) == JustJunk.Utils.CountKeys(set) then
+	if not old and not set then return end
+	if old and set and JustJunk.Utils.CountKeys(old) == JustJunk.Utils.CountKeys(set) then
 		local same = true
 		for entry, value in pairs(set) do
 			if old[entry] ~= value then same = false break end
@@ -746,41 +776,150 @@ local function GetProfessionToolUser(itemData)
 	return nil
 end
 
--- Leveling mode (off by default): of a scanned profession, keep only reagents a
--- recipe still gives skill for. Each stored reagent maps to the highest skill at
--- which a recipe using it still gives points (0: none does; true: stored before
+-- Leveling mode (off by default): keep only materials that can still lead to a skill
+-- point, directly or through what is made from them (ore smelted into bars, hides cured
+-- for armor). WoW Forever knows every recipe from the shipped list; a reagent it lacks, and
+-- all of Retail, goes by the profession window: each stored reagent maps to the highest
+-- skill at which a recipe using it still gives points (0: none does; true: stored before
 -- this was recorded, so unknown and kept).
 local function LevelingMaterialsOnly()
 	return JustJunk.ConfigModule.Get("merchant", "levelingMaterialsOnly") == true
+end
+
+-- Lean Bags keeps a material only for recipes that give skill now or soon. The skill a recipe
+-- needs is not in the shipped data, only where it turns yellow, up to about 65 points later:
+-- hence one that turns yellow within this many points of your skill. A side material, used by no more than this many such recipes and by none
+-- whose product is itself needed, must also be enough for this many crafts.
+local LEAN_SKILL_REACH = 75
+local LEAN_SIDE_RECIPES = 2
+local LEAN_MIN_CRAFTS = 5
+
+-- Reagents profession and general vendors sell in any number for 1 silver or less, so a
+-- stack is bought when it is needed (item data and vendor lists checked Dec 2026). Simple
+-- Wood is kept for campfires.
+local LEAN_VENDOR_SUPPLIES = {
+	[159] = true, [1179] = true, [1205] = true, [4536] = true,  -- Spring Water, Ice Cold Milk, Melon Juice, Red Apple
+	[2320] = true, [2321] = true, [4289] = true,                -- Coarse Thread, Fine Thread, Salt
+	[3371] = true, [3372] = true, [2880] = true,                -- Empty Vial, Leaded Vial, Weak Flux
+	[2678] = true, [2692] = true, [2324] = true,                -- Mild Spices, Hot Spices, Bleach
+	[2604] = true, [2605] = true, [6260] = true,                -- Red, Green and Blue Dye
+}
+
+-- The professions whose materials count, and what was read from their windows.
+local function GetMaterialSources(lean)
+	local sources = {
+		professions = GetPlayerProfessions(),
+		learned = GetCharacterEntry("craftReagents") or {},
+		products = GetCharacterEntry("craftProducts") or {},
+		skipped = GetCharacterEntry("skipMaterials") or {},
+	}
+	if lean then
+		-- Judge the ones anyone can still learn as a beginner's, instead of keeping their types whole.
+		local professions = {}
+		for skillLine, name in pairs(CORE_PROFESSIONS) do professions[skillLine] = { name = name, rank = 0 } end
+		for skillLine, profession in pairs(sources.professions) do professions[skillLine] = profession end
+		sources.professions = professions
+	end
+	return sources
+end
+
+-- Whether the recipes of a profession are known well enough to say that none needs an
+-- item. A window read before products were recorded is not: read it again.
+local function KnowsRecipes(sources, skillLine)
+	return RECIPES_USING[skillLine] ~= nil
+		or (sources.learned[skillLine] ~= nil and sources.products[skillLine] ~= nil)
+end
+
+-- In craftProducts, for what a profession mills or prospects: what comes out is not known.
+local SALVAGED = "salvaged"
+
+-- How the item can still lead to a skill point, or nil when it can't: the profession's
+-- name, the number of such recipes, the fewest units one takes, and whether it is needed
+-- through what is made from it (or in a way that can't be counted). With `reach`, only
+-- recipes that turn yellow within that many points of your skill count.
+local function GetSkillUse(itemID, sources, reach, visited)
+	visited[itemID] = true
+	local name, recipeCount, fewestUnits, isNeededFurther = nil, 0, nil, false
+	local function AddProduct(product, profession)
+		if product ~= 0 and not visited[product] and GetSkillUse(product, sources, reach, visited) then
+			name, isNeededFurther = name or profession.name, true
+		end
+	end
+	for skillLine, profession in pairs(sources.professions) do
+		local recipes = RECIPES_USING[skillLine] and RECIPES_USING[skillLine][itemID]
+		local read = sources.learned[skillLine] and sources.learned[skillLine][itemID]
+		local products = sources.products[skillLine] and sources.products[skillLine][itemID]
+		if sources.skipped[skillLine] then
+			-- turned off for this character
+		elseif recipes then
+			local lastGrey = 0
+			for _, recipe in ipairs(recipes) do
+				lastGrey = math.max(lastGrey, recipe.grey)
+				if not reach or recipe.yellow <= profession.rank + reach then
+					if recipe.grey > profession.rank then
+						name = name or profession.name
+						recipeCount = recipeCount + 1
+						fewestUnits = math.min(fewestUnits or recipe.count, recipe.count)
+					end
+					AddProduct(recipe.makes, profession)
+				end
+			end
+			-- The window knows a recipe a later patch added.
+			if type(read) == "number" and read > profession.rank and read > lastGrey then
+				name, isNeededFurther = name or profession.name, true
+			end
+		elseif products == SALVAGED then
+			name, isNeededFurther = name or profession.name, true
+		elseif read then
+			if read == true or read > profession.rank or not KnowsRecipes(sources, skillLine) then
+				name, isNeededFurther = name or profession.name, true
+			end
+			for product in (products or ""):gmatch("%d+") do AddProduct(tonumber(product), profession) end
+		end
+	end
+	if name then return name, recipeCount, fewestUnits, isNeededFurther end
+end
+
+local function IsLeanMaterial(itemData, recipeCount, fewestUnits, isNeededFurther)
+	if LEAN_VENDOR_SUPPLIES[itemData.itemID] then return false end
+	return isNeededFurther or recipeCount > LEAN_SIDE_RECIPES
+		or not HasFewerThan(itemData, LEAN_MIN_CRAFTS * fewestUnits)
 end
 
 -- The profession name when this item is a crafting material for one you have
 -- and have not turned off for this character (skipMaterials[guid][skillLine]).
 local function GetCraftingProfession(itemData)
 	if not MerchantBool("keepCraftingMaterials") then return nil end
-	local professions = GetPlayerProfessions()
-	local learned = GetCharacterEntry("craftReagents") or {}
-	local skipped = GetCharacterEntry("skipMaterials") or {}
-	local leveling = LevelingMaterialsOnly()
+	local lean = LeanBags()
+	local leveling = lean or LevelingMaterialsOnly()
+	local sources = GetMaterialSources(lean)
+	local professions, skipped = sources.professions, sources.skipped
 	-- Useful whatever the skill level, so leveling mode does not drop these.
 	local usedBy = JustJunk.IS_FOREVER and FOREVER_PROFESSION_ITEMS[itemData.itemID]
 	if usedBy and not skipped[usedBy] then
 		local name = professions[usedBy] and professions[usedBy].name or CORE_PROFESSIONS[usedBy]
 		if name then return name end
 	end
-	for skillLine, profession in pairs(professions) do
-		local skillUpTo = not skipped[skillLine] and ((learned[skillLine] and learned[skillLine][itemData.itemID])
-			or (RECIPE_REAGENTS[skillLine] and RECIPE_REAGENTS[skillLine][itemData.itemID]))
-		if skillUpTo and (not leveling or skillUpTo == true or skillUpTo > profession.rank) then
-			return profession.name
+	if leveling then
+		local name, recipeCount, fewestUnits, isNeededFurther = GetSkillUse(itemData.itemID, sources,
+			lean and LEAN_SKILL_REACH or nil, {})
+		if name and (not lean or IsLeanMaterial(itemData, recipeCount, fewestUnits, isNeededFurther)) then
+			return name
+		end
+	else
+		for skillLine, profession in pairs(professions) do
+			if not skipped[skillLine] and ((sources.learned[skillLine] and sources.learned[skillLine][itemData.itemID])
+				or (RECIPES_USING[skillLine] and RECIPES_USING[skillLine][itemData.itemID])) then
+				return profession.name
+			end
 		end
 	end
 	if itemData.classID ~= JustJunk.ITEM_CLASS.TRADEGOOD then return nil end
 	for _, skillLine in ipairs(CRAFT_SUBCLASS_PROFESSIONS[itemData.subClassID] or {}) do
 		if skipped[skillLine] then
 			-- turned off for this character
-		elseif leveling and learned[skillLine] then
-			-- scanned: leveling mode trusts the recipe data above, not the type
+		elseif leveling and professions[skillLine] and KnowsRecipes(sources, skillLine) then
+			-- leveling mode trusts the recipes above, not the type
 		elseif professions[skillLine] then
 			return professions[skillLine].name
 		elseif CORE_PROFESSIONS[skillLine] then
@@ -799,6 +938,7 @@ end
 -- (the next update rescans).
 local PROFESSION_SCAN_DELAY = 0.5
 local TRIVIAL_DIFFICULTY = (Enum.TradeskillRelativeDifficulty and Enum.TradeskillRelativeDifficulty.Trivial) or 3
+local SALVAGE_RECIPE = (Enum.TradeskillRecipeType and Enum.TradeskillRecipeType.Salvage) or 2
 local TOOL_REQUIREMENT = (Enum.RecipeRequirementType and Enum.RecipeRequirementType.Totem) or 1
 
 local function ScanProfessionWindow()
@@ -822,6 +962,7 @@ local function ScanProfessionWindow()
 
 	local rank = GetPlayerProfessions()[skillLine].rank
 	local reagents, found = {}, false
+	local products, salvaged, knowsAll = {}, {}, true
 	local tools, foundTool = {}, false
 	for _, recipeID in ipairs(recipeIDs) do
 		-- Tools a recipe needs in the bags (Flint and Tinder, a Mining Pick) are
@@ -844,17 +985,43 @@ local function ScanProfessionWindow()
 			skillUpTo = info.maxTrivialLevel
 		end
 		local schematic = tradeSkill.GetRecipeSchematic(recipeID, false)
+		local product = schematic and schematic.outputItemID
+		if schematic and schematic.recipeType == SALVAGE_RECIPE then
+			-- Milling and prospecting list what they use apart. No answer leaves that unknown.
+			local ok, itemIDs = pcall(tradeSkill.GetSalvagableItemIDs, recipeID)
+			if not (ok and type(itemIDs) == "table" and itemIDs[1]) then itemIDs, knowsAll = {}, false end
+			for _, itemID in ipairs(itemIDs) do salvaged[itemID] = true end
+		end
 		for _, slot in ipairs(schematic and schematic.reagentSlotSchematics or {}) do
 			for _, reagent in ipairs(slot.reagents or {}) do
 				local itemID = reagent.itemID
 				if itemID then
 					reagents[itemID], found = math.max(reagents[itemID] or 0, skillUpTo), true
+					if product then
+						products[itemID] = products[itemID] or {}
+						products[itemID][product] = true
+					end
 				end
 			end
 		end
 	end
 	if foundTool then StoreCharacterSet("craftTools", guid, skillLine, tools) end
-	if found then StoreCharacterSet("craftReagents", guid, skillLine, reagents) end
+	if found then
+		StoreCharacterSet("craftReagents", guid, skillLine, reagents)
+		-- What each reagent is made into, on Retail only: WoW Forever ships it. Stored as one
+		-- text per reagent, so an unchanged reading compares equal. Only leveling mode reads it,
+		-- and trusts it to be complete: a partial reading also drops the one before.
+		if not JustJunk.IS_FOREVER then
+			for itemID, made in pairs(products) do
+				local list = {}
+				for productID in pairs(made) do list[#list + 1] = productID end
+				table.sort(list)
+				products[itemID] = table.concat(list, ",")
+			end
+			for itemID in pairs(salvaged) do products[itemID] = SALVAGED end
+			StoreCharacterSet("craftProducts", guid, skillLine, knowsAll and products or nil)
+		end
+	end
 end
 
 local ENCHANTING_SKILL_LINE = 333
@@ -970,6 +1137,23 @@ local function IsBetterConsumable(candidate, current)
 	return candidate.count > current.count
 end
 
+-- Food and drink come in tiers this many levels apart.
+local OUTGROWN_LEVELS = 10
+
+-- Food and drink a full tier (10 levels) below yours that is down to less than half a
+-- stack: with Lean Bags neither being the best left of its type nor a combat helper's pick
+-- keeps it. Only the ordinary food and drink vendors and cooks replace at every tier; one
+-- with an effect of its own is not in the list.
+local LEAN_FOOD_AMOUNT = 10
+local FOREVER_FOOD = JustJunk.FOREVER_FOOD or {}
+
+local function IsLeftoverFood(itemData)
+	if not (LeanBags() and FOREVER_FOOD[itemData.itemID]) then return false end
+	local requiredLevel = itemData.requiredLevel or 0
+	return requiredLevel > 0 and requiredLevel <= (UnitLevel("player") or 0) - OUTGROWN_LEVELS
+		and HasFewerThan(itemData, LEAN_FOOD_AMOUNT)
+end
+
 local function BuildBestConsumables()
 	local owned = {}
 	for bag, slot in JustJunk.Utils.IterateBagSlots() do
@@ -994,7 +1178,8 @@ local function BuildBestConsumables()
 	local types = {}
 	for _, entry in pairs(owned) do
 		local name = GetConsumableType(entry.link, entry.itemID)
-		if name then
+		-- A leftover is going too: counted, it would outrank a full stack of lower food.
+		if name and not IsLeftoverFood({ itemID = entry.itemID, requiredLevel = entry.requiredLevel, stackCount = entry.count }) then
 			local best = types[name] or {}
 			types[name] = best
 			best.recovery = best.recovery or entry.recovery
@@ -1047,7 +1232,6 @@ end
 -- saves it. Without a required level (Light of Elune, fishing lures) the level says
 -- nothing about its use, so it is never outgrown. Neither is a crafting reagent, which
 -- can be worth using at any level.
-local OUTGROWN_LEVELS = 10
 local OUTGROWN_KEEP_ABOVE_FACTOR = 4
 
 local function IsOutgrownConsumable(itemData)
@@ -1066,7 +1250,8 @@ end
 -- bandage), healing potion, and each pre-pull buff (flask or elixir, scroll, weapon
 -- coating). The picks walk long lists, so they are cached briefly rather than
 -- recomputed for every bag slot. Being Well Fed food is not enough once outgrown;
--- a pick is what you would use right now, so it is kept at any level.
+-- a pick is what you would use right now, so it is kept at any level. With Lean Bags,
+-- ordinary buff food is kept only as a pick or as the best for its stat.
 local RECOMMENDED_TTL = 2
 local recommendedItems, recommendedAt, recommendationsFailed = nil, nil, false
 
@@ -1098,12 +1283,26 @@ local function BuildRecommendedItems()
 	return picks, anyFailed or listFailed
 end
 
+-- Whether the bags hold another food for the same stat that is as good or better: with
+-- Lean Bags only the best is kept. Compared, not looked up, because this one may be in the bank.
+local function CarriesBetterBuffFood(itemData)
+	local best = GetBestOfType(itemData)
+	local requiredLevel = itemData.requiredLevel or 0
+	local rival
+	if best and requiredLevel > (UnitLevel("player") or 0) then rival = best.overall
+	elseif best then rival = best.usable end
+	return rival ~= nil and rival.itemID ~= itemData.itemID
+		and not IsBetterConsumable({ requiredLevel = requiredLevel, itemLevel = itemData.itemLevel or 0,
+			count = itemData.stackCount or 1 }, rival)
+end
+
 local function GetRecommendedReason(itemData)
 	local itemID = itemData.itemID
 	if not itemID then return nil end
 	local category, failed = AskSpellDB("GetPrecombatBuffCategory", itemID)
 	failed = failed or (category ~= nil and type(category) ~= "string")
-	if category == "food" and not IsOutgrownConsumable(itemData) then
+	if category == "food" and not IsOutgrownConsumable(itemData)
+		and not (LeanBags() and FOREVER_FOOD[itemID] and CarriesBetterBuffFood(itemData)) then
 		return "pre-pull buff food"
 	end
 	local now = GetTime()
@@ -1124,12 +1323,14 @@ end
 -- offer, or one made for its class. Shared by selling and Make Room so neither can
 -- drop such items.
 local function GetSkillKeepReason(itemData)
-	local recommended = GetRecommendedReason(itemData)
-	if recommended then
-		return recommended
-	end
-	if IsBestRecoveryConsumable(itemData) then
-		return "best of its type"
+	if not IsLeftoverFood(itemData) then
+		local recommended = GetRecommendedReason(itemData)
+		if recommended then
+			return recommended
+		end
+		if IsBestRecoveryConsumable(itemData) then
+			return "best of its type"
+		end
 	end
 	local toolUser = GetProfessionToolUser(itemData)
 	if toolUser then
