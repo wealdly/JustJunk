@@ -1669,7 +1669,7 @@ tests["closing the bank during a pull reports what was pulled"] = function()
 end
 
 tests["bank pull leaves gear and bags in the warband bank"] = function()
-	local e = NewEnvironment()
+	local e = NewEnvironment(false)
 	e.Enum.BagIndex = { AccountBankTab_1 = 12 }
 	e.bags[12], e.sizes[12] = {}, 0
 	e.sizes[0] = 5
@@ -1777,14 +1777,14 @@ tests["stackable goods are kept on their auction profit per item"] = function()
 	local e = NewEnvironment(true)
 	LoadRealConfig(e)
 	local slider = e.jj.ConfigUI.CreateSellingOptions().args.tradegoods.args.tradeGoodItemKeepAbove
-	assert(slider.name == "Keep if AH Profit per Item Above (Silver)", slider.name)
+	assert(slider.name == "Keep Above (Silver Each)", slider.name)
 	assert(slider.step == 0.05 and slider.get() == 0.5, "50c, shown in silver")
 	slider.set({}, 1.2)
 	assert(e.settings.tradeGoodItemKeepAbove == 120 and slider.get() == 1.2)
 	e = NewEnvironment(false)
 	LoadRealConfig(e)
 	slider = e.jj.ConfigUI.CreateSellingOptions().args.consumables.args.consumableItemKeepAbove
-	assert(slider.name == "Keep if AH Profit per Item Above (Gold)", slider.name)
+	assert(slider.name == "Keep Above (Gold Each)", slider.name)
 	assert(slider.get() == 0.1, "Retail consumables: 10s per item")
 	slider.set({}, 0.37)
 	assert(e.settings.consumableItemKeepAbove == 3700, "Retail per-item sliders step in silver")
@@ -1867,7 +1867,7 @@ tests["forever keeps what a leveling character would post"] = function()
 	local e = NewEnvironment(true)
 	LoadRealConfig(e)
 	local slider = e.jj.ConfigUI.CreateSellingOptions().args.gear.args.gearKeepAbove
-	assert(slider.name == "Keep if AH Profit Above (Silver)", slider.name)
+	assert(slider.name == "Keep Above (Silver)", slider.name)
 	assert(slider.step == 0.05 and slider.get() == 3, "Forever sliders show silver in 5c steps")
 	local time = e.jj.ConfigUI.CreateSellingOptions().args.logistics.args.goldPerHour
 	assert(time.name == "Your Time (Silver per Hour)" and time.get() == 25)
@@ -4214,6 +4214,160 @@ tests["bank pull reads every bank tab the client has"] = function()
 	e.jj.BankEngine.ScanAndPull()
 	for _ = 1, 40 do e.Tick(1) end
 	assert(moved == 18, "moved " .. moved)
+end
+
+-- Banks one item per entry of itemIDs in the first bank tab, all marked to sell, then pulls.
+-- Returns the IDs that were tried, in order. A move works only into a bag that fits() allows.
+local function PullFromBank(e, itemIDs, fits)
+	local BANK = 6
+	e.Enum.BagIndex = { ReagentBag = 5, CharacterBankTab_1 = BANK }
+	e.bags[BANK], e.sizes[BANK] = {}, 0
+	for slot, id in ipairs(itemIDs) do
+		e.Put(BANK, slot, id, 10)
+		e.settings.forceSellItems[id] = true
+	end
+	e.jj.ConfigData.defaults.profile.showBankButton = false
+	local tried = {}
+	e.C_Container.UseContainerItem = function(bag, slot)
+		local item = e.bags[bag][slot]
+		tried[#tried + 1] = item.itemID
+		for _, to in ipairs({ 5, 1, 0 }) do
+			if fits(item.itemID, to) then
+				for free = 1, e.sizes[to] or 0 do
+					if not e.bags[to][free] then
+						e.bags[to][free], e.bags[bag][slot] = item, nil
+						return
+					end
+				end
+			end
+		end
+	end
+	e.Load("BankEngine")
+	e.jj.BankEngine.Initialize()
+	e.Fire("BANKFRAME_OPENED")
+	e.jj.BankEngine.ScanAndPull()
+	for _ = 1, 10 do e.Tick(1) end
+	return table.concat(tried, ",")
+end
+
+tests["make room does not take the reagent bag for an ordinary one"] = function()
+	local REAGENT_BAG = 5
+	for _, case in ipairs({
+		-- the reagent bag has room; the loot is a reagent; make room for that loot; with no loot known
+		{ true, false, true, true },
+		{ true, true, false, true },
+		{ false, true, true, true },
+	}) do
+		local e = NewEnvironment()
+		e.Enum.BagIndex = { ReagentBag = REAGENT_BAG }
+		e.jj.BAG_CONSTANTS.MAX_BAGS, e.bags[REAGENT_BAG], e.sizes[REAGENT_BAG] = REAGENT_BAG, {}, 0
+		e.Put(0, 1, 1, 10)
+		e.Put(REAGENT_BAG, 1, 3, 1) -- the cheapest, but its slot would not hold ordinary loot
+		if case[1] then e.sizes[REAGENT_BAG] = 2 end
+		local link = e.AddLoot(2, 100)
+		local info = e.C_Item.GetItemInfo
+		e.C_Item.GetItemInfo = function(item)
+			local r = { info(item) }
+			r[17] = case[2] and item == link
+			return unpack(r, 1, 17)
+		end
+		local label = tostring(case[1]) .. "/" .. tostring(case[2]) .. ": "
+		local junk, reason = e.jj.ItemEngine.FindLowestValueJunkForLoot(link, 1)
+		assert((junk ~= nil) == case[3], label .. tostring(reason))
+		if junk then assert(junk.bag == 0, label .. "an ordinary slot")
+		else assert(reason == e.jj.ItemEngine.FREE_SLOT_REASON, label .. reason) end
+		junk = e.jj.ItemEngine.FindLowestValueJunkForRoom()
+		assert(junk and junk.bag == 0, label .. "no loot known")
+	end
+end
+
+-- Ordinary bags full, a free slot in the herb bag (bag 1). isHerb(link) says what is in its family.
+local function FullButForHerbs(isHerb)
+	local e = NewEnvironment()
+	e.Put(0, 1, 1, 1)
+	e.sizes[1], e.families[1] = 1, 32
+	e.C_Item.GetItemFamily = function(link) return isHerb(link) and 32 or 0 end
+	e.bit = { band = function(a, b) return a == b and a or 0 end }
+	return e
+end
+
+tests["make room knows a bag does not go into a bag of its own kind"] = function()
+	local e = FullButForHerbs(function() return true end)
+	local link = e.AddLoot(2, 100)
+	assert(not e.jj.ItemEngine.FindLowestValueJunkForLoot(link, 1), "a herb goes in the herb bag")
+	e.items[link].equipSlot = "INVTYPE_BAG"
+	assert(e.jj.ItemEngine.FindLowestValueJunkForLoot(link, 1), "a herb bag does not")
+end
+
+tests["make room explains the loot that is stuck, not the loot that fits"] = function()
+	for _, herbFirst in ipairs({ true, false }) do
+		for _, bagsFull in ipairs({ true, false }) do
+			local herb
+			local e = FullButForHerbs(function(link) return link == herb end)
+			e.settings.forceKeepItems[1] = true
+			e.settings.replaceJunkWhenFull = true
+			local first = e.AddLoot(2, 100)
+			local firstLoot = e.loot[1]
+			local second = e.AddLoot(3, 100)
+			e.loot[1], e.loot[2] = firstLoot, e.loot[1]
+			herb = herbFirst and first or second
+			if bagsFull then e.Fire("UI_ERROR_MESSAGE", 1, e.ERR_INV_FULL) else e.jj.OnLootStalled() end
+			e.Tick()
+			for _ = 1, 6 do e.Tick(0.1) end
+			local said = MakeRoomMessages(e)
+			assert(#said == 1 and said[1]:find("no safely priced lower-value junk", 1, true),
+				tostring(herbFirst) .. "/" .. tostring(bagsFull) .. ": " .. tostring(said[1]))
+		end
+	end
+end
+
+tests["bank pull tries only what a free slot can hold"] = function()
+	local HERB, SWORD, HERB_FAMILY = 1, 2, 32
+	for _, case in ipairs({
+		-- room in: ordinary bag, herb bag (bag 1), reagent bag; what is tried; the last message
+		{ 0, 2, 0, "1", "Pulled 1 item(s) from the bank into your bags (bags now full)." },
+		{ 0, 0, 2, "1", "Pulled 1 item(s) from the bank into your bags (bags now full)." },
+		{ 0, 0, 0, "", "Your bags are full - make room and try again." },
+		{ 1, 0, 0, "2", "Pulled 1 item(s) from the bank into your bags (bags now full)." },
+		{ 1, 1, 0, "2,1", "Pulled 2 item(s) from the bank into your bags." },
+	}) do
+		local e = NewEnvironment()
+		e.jj.BAG_CONSTANTS.MAX_BAGS, e.bags[5] = 5, {}
+		e.sizes[0], e.sizes[1], e.sizes[5] = case[1], case[2], case[3]
+		e.families[1] = HERB_FAMILY -- the reagent bag reports family 0, as an ordinary bag does
+		e.C_Item.GetItemFamily = function(id) return id == HERB and HERB_FAMILY or 0 end
+		e.bit = { band = function(a, b) return a == b and a or 0 end } -- enough for one-bit families
+		local info = e.C_Item.GetItemInfo
+		e.C_Item.GetItemInfo = function(link)
+			local r = { info(link) }
+			r[17] = link == HERB or link == "item:" .. HERB
+			return unpack(r, 1, 17)
+		end
+		local tried = PullFromBank(e, { SWORD, HERB }, function(id, bag) return bag == 0 or id == HERB end)
+		local label = table.concat(case, "/", 1, 3) .. ": "
+		assert(tried == case[4], label .. "tried " .. tried)
+		assert(e.messages[#e.messages]:find(case[5], 1, true), label .. e.messages[#e.messages])
+	end
+end
+
+tests["bank pull leaves the warband bank alone on WoW Forever"] = function()
+	for _, forever in ipairs({ true, false }) do
+		local e = NewEnvironment(forever)
+		e.Enum.BagIndex = { AccountBankTab_1 = 15 }
+		e.bags[15], e.sizes[15] = {}, 0
+		e.Put(15, 1, 1, 10)
+		e.sizes[0] = 5
+		e.jj.ConfigData.defaults.profile.showBankButton = false
+		local moved = 0
+		e.C_Container.UseContainerItem = function(bag, slot) moved = moved + 1; e.bags[bag][slot] = nil end
+		e.Load("BankEngine")
+		e.jj.BankEngine.Initialize()
+		e.Fire("BANKFRAME_OPENED")
+		e.jj.BankEngine.ScanAndPull()
+		for _ = 1, 3 do e.Tick(1) end
+		-- The setting that turns it off is Retail's only.
+		assert(moved == (forever and 0 or 1), tostring(forever) .. " moved " .. moved)
+	end
 end
 
 tests["two versions of one item never share a remembered price"] = function()

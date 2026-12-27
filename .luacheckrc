@@ -78,6 +78,7 @@ read_globals = {
   "GetProfessions",
   "GetRepairAllCost",
   "GetTime",
+  "bit",
   "geterrorhandler",
   "GuildBankFrame",
   "hooksecurefunc",

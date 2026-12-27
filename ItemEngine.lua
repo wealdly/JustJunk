@@ -2465,13 +2465,35 @@ function JustJunk.ItemEngine.GetLootPriority(itemLink, lootCount, isQuestItem, q
 	return quest and true or false, math.max(vendorPrice or 0, marketPrice) * (lootCount or 1)
 end
 
+-- The reagent bag holds only crafting reagents, but reports an ordinary bag's family (0).
+local function IsReagentBag(bag)
+	return Enum.BagIndex ~= nil and bag == Enum.BagIndex.ReagentBag
+end
+
 function JustJunk.ItemEngine.GetFreeGeneralSlots()
 	local total = 0
 	for _, bag in ipairs(JustJunk.Utils.GetAllBagIDs()) do
 		local free, family = C_Container.GetContainerNumFreeSlots(bag)
-		if family == 0 and free then total = total + free end
+		if family == 0 and free and not IsReagentBag(bag) then total = total + free end
 	end
 	return total
+end
+
+-- Whether a free bag slot can hold the item (ID or link). A quiver, soul or profession bag
+-- holds only its own family, and no bags: a bag's family says what goes in it.
+function JustJunk.ItemEngine.HasRoomFor(item)
+	local isBag = select(9, C_Item.GetItemInfo(item)) == "INVTYPE_BAG"
+	for _, bag in ipairs(JustJunk.Utils.GetAllBagIDs()) do
+		local free, family = C_Container.GetContainerNumFreeSlots(bag)
+		if (free or 0) > 0 then
+			if IsReagentBag(bag) then
+				if select(17, C_Item.GetItemInfo(item)) then return true end
+			elseif (family or 0) == 0 or (not isBag and bit.band(C_Item.GetItemFamily(item) or 0, family) ~= 0) then
+				return true
+			end
+		end
+	end
+	return false
 end
 
 -- The cheapest item the profile allows to go, worth less than belowValue when one is given.
@@ -2481,7 +2503,7 @@ local function FindLowestCandidate(profile, belowValue)
 	local lowest
 	for bag, slot in JustJunk.Utils.IterateBagSlots() do
 		local _, family = C_Container.GetContainerNumFreeSlots(bag)
-		if family == 0 then
+		if family == 0 and not IsReagentBag(bag) then
 			local eligible, _, _, itemData = EvaluateBagSlotDecision(bag, slot, nil, profile)
 			if eligible and itemData then
 				local value, knownValue = GetDiscardValue(itemData, preferred)
@@ -2500,7 +2522,7 @@ function JustJunk.ItemEngine.FindLowestValueJunkForRoom()
 end
 
 -- Why FindLowestValueJunkForLoot found nothing to destroy when there was room all along.
-JustJunk.ItemEngine.FREE_SLOT_REASON = "a general-purpose bag slot is already free"
+JustJunk.ItemEngine.FREE_SLOT_REASON = "a bag slot that can hold it is already free"
 
 function JustJunk.ItemEngine.FindLowestValueJunkForLoot(itemLink, lootCount, isQuestLoot)
 	if type(itemLink) ~= "string" or type(lootCount) ~= "number" or lootCount < 1 then
@@ -2521,7 +2543,7 @@ function JustJunk.ItemEngine.FindLowestValueJunkForLoot(itemLink, lootCount, isQ
 	end
 	local lootValue = math.max(lootVendorPrice, lootMarketPrice) * lootCount
 
-	if JustJunk.ItemEngine.GetFreeGeneralSlots() > 0 then return nil, JustJunk.ItemEngine.FREE_SLOT_REASON end
+	if JustJunk.ItemEngine.HasRoomFor(itemLink) then return nil, JustJunk.ItemEngine.FREE_SLOT_REASON end
 
 	local lowest
 	if isQuestLoot then

@@ -19,6 +19,7 @@ local pullQueue = nil
 local pullIndex = 1
 local pulledCount = 0
 local lockWaits = 0
+local noRoom = false -- something was left behind for lack of a slot that can hold it
 local pendingBag, pendingSlot, pendingID = nil, nil, nil
 local pullFrame = CreateFrame("Frame")
 local button = nil
@@ -52,14 +53,6 @@ local function IsWarbandProtected(bag, slot)
 	return classID == JustJunk.ITEM_CLASS.ARMOR
 		or classID == JustJunk.ITEM_CLASS.WEAPON
 		or classID == JustJunk.ITEM_CLASS.CONTAINER
-end
-
-local function GetFreeBagSlots()
-	local free = 0
-	for _, bag in ipairs(JustJunk.Utils.GetAllBagIDs()) do
-		free = free + (C_Container.GetContainerNumFreeSlots(bag) or 0)
-	end
-	return free
 end
 
 -- A bank-to-bag move auto-merges a stackable into an existing bag stack; if that
@@ -100,7 +93,8 @@ local function BuildJunkQueue()
 
 	for _, bag in ipairs(CollectTabIDs("CharacterBankTab_")) do scan(bag, false) end
 
-	if JustJunk.ConfigModule.Get(nil, "bankPullWarband") ~= false then
+	-- WoW Forever hides the setting, so nothing there could turn this off.
+	if not JustJunk.IS_FOREVER and JustJunk.ConfigModule.Get(nil, "bankPullWarband") ~= false then
 		for _, bag in ipairs(CollectTabIDs("AccountBankTab_")) do scan(bag, true) end
 	end
 
@@ -141,7 +135,6 @@ local function AdvancePull()
 	if not pullActive then return end
 	if InCombatLockdown() then return FinishPull("combat") end
 	if CursorHasItem and CursorHasItem() then ClearCursor() end
-	if GetFreeBagSlots() <= 0 then return FinishPull("bags full") end
 
 	-- Wait for the previous move's destination stack to unlock before merging the
 	-- next one, or the merge is rejected with "Item is locked". Bounded so an
@@ -162,15 +155,18 @@ local function AdvancePull()
 		-- bags (it does not "use" it in that context).
 		local info = C_Container.GetContainerItemInfo(entry.bag, entry.slot)
 		if info and not info.isLocked and IsPullCandidate(entry.bag, entry.slot) then
-			pendingBag, pendingSlot, pendingID = entry.bag, entry.slot, info.itemID
-			pcall(C_Container.UseContainerItem, entry.bag, entry.slot)
-			pullFrame:RegisterEvent("BAG_UPDATE_DELAYED")
-			JustJunk.Utils.ScheduleOnce("jj_bank_pull", PULL_TIMEOUT, AdvancePull)
-			return
+			if JustJunk.ItemEngine.HasRoomFor(info.itemID) then
+				pendingBag, pendingSlot, pendingID = entry.bag, entry.slot, info.itemID
+				pcall(C_Container.UseContainerItem, entry.bag, entry.slot)
+				pullFrame:RegisterEvent("BAG_UPDATE_DELAYED")
+				JustJunk.Utils.ScheduleOnce("jj_bank_pull", PULL_TIMEOUT, AdvancePull)
+				return
+			end
+			noRoom = true
 		end
 	end
 
-	FinishPull("done")
+	FinishPull(noRoom and "bags full" or "done")
 end
 
 pullFrame:SetScript("OnEvent", function()
@@ -191,15 +187,11 @@ function JustJunk.BankEngine.ScanAndPull()
 	pullQueue = BuildJunkQueue()
 	pullIndex = 1
 	pulledCount = 0
+	noRoom = false
 	lockWaits = 0
 
 	if #pullQueue == 0 then
 		JustJunk.Utils.Print("No sellable junk found in the bank.")
-		pullQueue = nil
-		return
-	end
-	if GetFreeBagSlots() <= 0 then
-		JustJunk.Utils.Print("Your bags are full - make room first.")
 		pullQueue = nil
 		return
 	end

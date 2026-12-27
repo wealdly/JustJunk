@@ -489,7 +489,8 @@ local function HandleFullBags(notify, retries, quietWhenFree)
 				selectedLoot, junk = candidate, candidateJunk
 			end
 		else
-			skipReason = reason
+			-- Loot that fits says nothing about the loot that is stuck.
+			if not skipReason or reason ~= JustJunk.ItemEngine.FREE_SLOT_REASON then skipReason = reason end
 			JustJunk.Utils.Debug("Core", "Loot replacement skipped: " .. reason)
 		end
 	end

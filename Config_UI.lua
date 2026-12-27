@@ -84,9 +84,9 @@ local function CategoryArgs(config)
 		}),
 		[config.thresholdKey] = config.perItem
 			-- A price per item is a small sum: Forever up to 5s by default, Retail in silver steps.
-			and GoldRange(config.thresholdKey, "Keep if AH Profit per Item Above (Gold)", config.thresholdDesc,
+			and GoldRange(config.thresholdKey, "Keep Above (Gold Each)", config.thresholdDesc,
 				3, 1000, JustJunk.IS_FOREVER and 0.05 or 10, (not JustJunk.IS_FOREVER) and 0.01 or nil)
-			or GoldRange(config.thresholdKey, "Keep if AH Profit Above (Gold)",
+			or GoldRange(config.thresholdKey, "Keep Above (Gold)",
 				config.thresholdDesc, 3, 10000, JustJunk.IS_FOREVER and 0.5 or nil),
 	}
 end

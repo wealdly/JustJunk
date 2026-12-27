@@ -37,8 +37,10 @@
 - `/jj inspect pricing` uses your Preferred Pricing Source, as the selling rules do.
 - Turning JustJunk off and on again after a buyback no longer leaves the next merchant visit without automatic selling.
 - If another addon hides the cleanup confirmation, `/jj cleanup` and Make Room keep working.
+- Make Room no longer takes the reagent bag for an ordinary bag. It now offers to clear a slot when only the reagent bag has room, never picks an item in the reagent bag, and offers nothing for loot that still fits in a reagent, profession or other special bag.
 - Make Room's Destroy button still works after you hide the interface and show it again with the question open. Before, clicking it did nothing.
 - `/jj inspect pricing` says so when it can't tell which item you mean, instead of reporting an item without a price.
+- Pull Junk only tries items a free slot can hold. Free slots in a quiver, a profession bag or the reagent bag no longer count for items that can't go in them, and the message now says when your bags are full.
 - Closing the bank while junk is being pulled now tells you how many items were pulled.
 
 ### Settings
@@ -47,4 +49,5 @@
 - Bag coins disappear when JustJunk is turned off.
 - **Include Warband Bank** can be changed while the Pull Junk button is hidden; it also applies to the minimap button and `/jj bank`.
 - Several option descriptions now say what JustJunk really does, such as when JustGear's verdict on your gear replaces the item-level margin.
+- The auction profit sliders have shorter names, **Keep Above (Silver Each)** and **Keep Above (Silver)**, so the unit is no longer cut off (gold on Retail).
 - **Show Advanced Settings** now sits above the tabs, apart from the settings it reveals.
