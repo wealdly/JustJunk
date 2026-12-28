@@ -2621,6 +2621,44 @@ tests["lean bags counts every stack, the bank included, and keeps when it can't 
 	assert(not Decide(1), "no count")
 end
 
+tests["lean bags keeps the ingredients of a recipe near your skill when they are all there"] = function()
+	local MILD_SPICES, BOAR_RIBS = 2678, 2677
+	local spices, ribs = { MILD_SPICES, 7, 11, 20 }, { BOAR_RIBS, 7, 8, 1 }
+	for index, case in ipairs({
+		-- skills, stacks, whether each sells
+		{ { [COOKING] = 92 }, { spices, ribs }, { false, false } },         -- dry pork ribs: both, though it is one craft
+		{ { [COOKING] = 92 }, { spices }, { true } },
+		{ { [COOKING] = 92 }, { ribs }, { true } },
+		{ { [COOKING] = 92 }, { { 6289, 7, 8, 1 } }, { false } },           -- a fish cooked by itself: one is a craft
+		{ { [COOKING] = 160 }, { spices, ribs }, { true, true } },          -- grey
+		{ { [COOKING] = 20 }, { spices, ribs }, { true, true } },           -- too far off
+		{ {}, { spices, { 6889, 7, 8, 1 } }, { true, false } },            -- Cooking not learned; the egg has recipes enough
+		{ { [COOKING] = 60 }, { { MILD_SPICES, 7, 11, 3 }, { 3685, 7, 11, 1 } }, { true, true } }, -- takes 4 spices
+		{ { [COOKING] = 60 }, { { MILD_SPICES, 7, 11, 3 }, { 3685, 7, 11, 1 }, { MILD_SPICES, 7, 11, 1 } }, { false, false, false } },
+	}) do
+		local e, Decide = LeanCharacter(case[1], case[2])
+		e.settings.leanBags = true
+		for slot, sold in ipairs(case[3]) do
+			local sell, reason = Decide(slot)
+			assert(sell == sold, index .. " slot " .. slot .. ": " .. tostring(reason))
+		end
+	end
+
+	local e, Decide = LeanCharacter({ [COOKING] = 92 }, { spices, ribs })
+	e.settings.leanBags = true
+	local _, reason = Decide(1)
+	assert(reason == "crafting material (skill 185)", tostring(reason))
+	e.bags[0][2] = nil
+	e.banked[BOAR_RIBS] = 10
+	assert(Decide(1), "the ribs are in the bank: not now")
+	e.C_Item.GetItemCount = function() error("changed") end
+	assert(not Decide(1), "unknown count")
+	e.C_Item.GetItemCount = function(itemID) return itemID == BOAR_RIBS and 1 or 0 end
+	assert(not Decide(1), "loot not picked up yet, or a banked stack, counts itself")
+	e.settings.skipMaterials = { ["Player-1"] = { [COOKING] = true } }
+	assert(Decide(1), "Cooking turned off")
+end
+
 tests["lean bags values a stack by what is in it"] = function()
 	local e, Decide = LeanCharacter({ [COOKING] = 92 }, { { 2677, 7, 8, 1, price = 400 } })
 	e.settings.leanBags, e.settings.goldPerHour = true, 0

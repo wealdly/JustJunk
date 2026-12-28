@@ -722,7 +722,7 @@ for _, itemID in ipairs({
 end
 
 -- The shipped WoW Forever recipes by what they use: skillLine -> reagent -> list of
--- { yellow, grey, makes, count }. Empty on Retail.
+-- { yellow, grey, makes, count, row }, where row is the whole shipped recipe. Empty on Retail.
 local RECIPES_USING = {}
 for skillLine, recipes in pairs(JustJunk.FOREVER_RECIPES or {}) do
 	local using = {}
@@ -730,7 +730,7 @@ for skillLine, recipes in pairs(JustJunk.FOREVER_RECIPES or {}) do
 		for i = 4, #recipe, 2 do
 			local itemID = recipe[i]
 			using[itemID] = using[itemID] or {}
-			table.insert(using[itemID], { yellow = recipe[1], grey = recipe[2], makes = recipe[3], count = recipe[i + 1] })
+			table.insert(using[itemID], { yellow = recipe[1], grey = recipe[2], makes = recipe[3], count = recipe[i + 1], row = recipe })
 		end
 	end
 	RECIPES_USING[skillLine] = using
@@ -805,8 +805,8 @@ local LEAN_SIDE_RECIPES = 2
 local LEAN_MIN_CRAFTS = 5
 
 -- Reagents profession and general vendors sell in any number for 1 silver or less, so a
--- stack is bought when it is needed (item data and vendor lists checked Dec 2026). Simple
--- Wood is kept for campfires.
+-- stack is bought when it is needed (item data and vendor lists checked Dec 2026), and kept
+-- only beside the rest of a recipe (GetCraftableProfession). Simple Wood is kept for campfires.
 local LEAN_VENDOR_SUPPLIES = {
 	[159] = true, [1179] = true, [1205] = true, [4536] = true,  -- Spring Water, Ice Cold Milk, Melon Juice, Red Apple
 	[2320] = true, [2321] = true, [4289] = true,                -- Coarse Thread, Fine Thread, Salt
@@ -898,6 +898,34 @@ local function IsLeanMaterial(itemData, recipeCount, fewestUnits, isNeededFurthe
 		or not HasFewerThan(itemData, LEAN_MIN_CRAFTS * fewestUnits)
 end
 
+-- The profession name when the bags hold everything for a recipe near your skill that uses
+-- this item and still gives skill: selling any of it would stop the craft. Not the bank,
+-- which is no help at a vendor. An unknown count is enough, so nothing is let go on it.
+local function GetCraftableProfession(itemData, sources)
+	local function Holds(itemID, amount)
+		if itemID == itemData.itemID and (itemData.stackCount or 1) >= amount then return true end
+		local ok, owned = pcall(C_Item.GetItemCount, itemID)
+		return not ok or type(owned) ~= "number" or owned >= amount
+	end
+	local function HoldsAll(row)
+		for i = 4, #row, 2 do
+			if not Holds(row[i], row[i + 1]) then return false end
+		end
+		return true
+	end
+	for skillLine, profession in pairs(sources.professions) do
+		-- Rank 0 is a profession not learned yet (GetMaterialSources).
+		if profession.rank > 0 and not sources.skipped[skillLine] then
+			for _, recipe in ipairs(RECIPES_USING[skillLine] and RECIPES_USING[skillLine][itemData.itemID] or {}) do
+				if recipe.yellow <= profession.rank + LEAN_SKILL_REACH and recipe.grey > profession.rank and HoldsAll(recipe.row) then
+					return profession.name
+				end
+			end
+		end
+	end
+	return nil
+end
+
 -- The profession name when this item is a crafting material for one you have
 -- and have not turned off for this character (skipMaterials[guid][skillLine]).
 local function GetCraftingProfession(itemData)
@@ -918,6 +946,8 @@ local function GetCraftingProfession(itemData)
 		if name and (not lean or IsLeanMaterial(itemData, recipeCount, fewestUnits, isNeededFurther)) then
 			return name
 		end
+		local craftable = lean and GetCraftableProfession(itemData, sources)
+		if craftable then return craftable end
 	else
 		for skillLine, profession in pairs(professions) do
 			if not skipped[skillLine] and ((sources.learned[skillLine] and sources.learned[skillLine][itemData.itemID])
