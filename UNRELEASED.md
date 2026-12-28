@@ -19,11 +19,12 @@
 - The level rule never touches crafting materials, or consumables that any of your characters' recipes use.
 
 - When a price addon or the combat helper breaks after an update, the items JustJunk can no longer judge are kept instead of sold (the tooltip shows `keep (couldn't check)`), and the rest of your bags is still handled. If QuestieDB breaks, items named in your quest log are still kept. `/jj status` now tells a price addon that isn't installed from one whose prices JustJunk can't read.
+- The best food and the best drink you can use are always kept, even with only a few left and however cheap or low level they are, so a sale never leaves you without. Only your own "always sell" mark, or a grey item, goes past that.
 - Items you marked to always sell now count in the sale summary, and so do sales the server takes a moment to confirm.
 - WoW Forever: new **Lean Bags** setting, on by default, for bags full of small stacks you never use. Turn it off under Selling Rules to keep every material your professions use, as before.
   - Crafting materials are kept only for recipes that still give skill, now or within about 75 points, including through what they are made into (ore for bars, hides for cured hides).
   - Cheap supplies vendors sell (vials, thread, salt, dyes, spices) are not kept. Neither is a material only one or two such recipes use, until you have enough for 5 crafts, counting your bank.
-  - Buff food is kept only when it is your best for its stat. Food and drink 10 or more levels below you is not kept once fewer than 10 are left.
+  - Buff food is kept only when it is your best for its stat. Food and drink 10 or more levels below you is not kept once fewer than 10 are left, unless it is the best you carry.
   - Anything it stops keeping still stays when it is worth auctioning, by the number you really carry. It can sell materials for quests you have not accepted yet, or that your other characters need.
 - WoW Forever: gear is now kept for the auction house only when it makes 3s over vendoring it, up from 20c. If you changed that setting yourself, yours stays.
 - Leveling Mode no longer sells materials you still need for what is made from them, such as ore for bars or hides for cured hides, or herbs and ore to mill and prospect on Retail. On WoW Forever it works without opening your profession windows first; on Retail, open each one once more.

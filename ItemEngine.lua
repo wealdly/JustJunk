@@ -1085,6 +1085,7 @@ local RECOVERY_SUBCLASSES = {
 }
 local BEST_CONSUMABLES_TTL = 2
 local bestConsumables, bestConsumablesAt = nil, nil
+local highestBySpell = {}
 
 local buffFoodStats = nil
 
@@ -1121,13 +1122,18 @@ local function GetBuffFoodStat(itemID)
 	return buffFoodStats[itemID] or ("item " .. tostring(itemID))
 end
 
+-- Forever's only food that restores mana too, and no plain food replaces that.
+local SENGGIN_ROOT = 3448
+
+-- The item's type, then the name of its use spell.
 local function GetConsumableType(itemLink, itemID)
 	local ok, spellName = pcall(C_Item.GetItemSpell, itemLink)
 	if not (ok and type(spellName) == "string") then return nil end
 	if AskSpellDB("GetPrecombatBuffCategory", itemID) == "food" then
-		return spellName .. " (buff " .. GetBuffFoodStat(itemID) .. ")"
+		return spellName .. " (buff " .. GetBuffFoodStat(itemID) .. ")", spellName
 	end
-	return spellName
+	if JustJunk.IS_FOREVER and itemID == SENGGIN_ROOT then return spellName .. " (mana)", spellName end
+	return spellName, spellName
 end
 
 local function IsBetterConsumable(candidate, current)
@@ -1141,9 +1147,9 @@ end
 local OUTGROWN_LEVELS = 10
 
 -- Food and drink a full tier (10 levels) below yours that is down to less than half a
--- stack: with Lean Bags neither being the best left of its type nor a combat helper's pick
--- keeps it. Only the ordinary food and drink vendors and cooks replace at every tier; one
--- with an effect of its own is not in the list.
+-- stack: with Lean Bags its buff alone does not keep it, only being the highest you carry
+-- or a combat helper's pick. Only the ordinary food and drink vendors and cooks replace at
+-- every tier; one with an effect of its own is not in the list.
 local LEAN_FOOD_AMOUNT = 10
 local FOREVER_FOOD = JustJunk.FOREVER_FOOD or {}
 
@@ -1152,6 +1158,19 @@ local function IsLeftoverFood(itemData)
 	local requiredLevel = itemData.requiredLevel or 0
 	return requiredLevel > 0 and requiredLevel <= (UnitLevel("player") or 0) - OUTGROWN_LEVELS
 		and HasFewerThan(itemData, LEAN_FOOD_AMOUNT)
+end
+
+-- Some food and drink is filed under other subclasses.
+local function IsRecoveryItem(itemID, subClassID)
+	return RECOVERY_SUBCLASSES[subClassID] or FOREVER_FOOD[itemID] or false
+end
+
+-- The use spells most food and drink share, in the client's language.
+local FOOD_SPELL, DRINK_SPELL = 433, 430
+
+local function IsEatingSpell(spellName)
+	if not (C_Spell and C_Spell.GetSpellName) then return false end
+	return spellName == C_Spell.GetSpellName(FOOD_SPELL) or spellName == C_Spell.GetSpellName(DRINK_SPELL)
 end
 
 local function BuildBestConsumables()
@@ -1166,7 +1185,7 @@ local function BuildBestConsumables()
 				local entry = owned[info.itemID]
 				if not entry then
 					entry = { itemID = info.itemID, link = info.hyperlink, itemLevel = itemLevel or 0,
-						requiredLevel = requiredLevel or 0, recovery = RECOVERY_SUBCLASSES[subClassID], count = 0 }
+						requiredLevel = requiredLevel or 0, recovery = IsRecoveryItem(info.itemID, subClassID), count = 0 }
 					owned[info.itemID] = entry
 				end
 				entry.count = entry.count + (info.stackCount or 1)
@@ -1175,30 +1194,57 @@ local function BuildBestConsumables()
 	end
 
 	local playerLevel = UnitLevel("player") or 0
-	local types = {}
+	local types, highest = {}, {}
 	for _, entry in pairs(owned) do
-		local name = GetConsumableType(entry.link, entry.itemID)
-		-- A leftover is going too: counted, it would outrank a full stack of lower food.
-		if name and not IsLeftoverFood({ itemID = entry.itemID, requiredLevel = entry.requiredLevel, stackCount = entry.count }) then
-			local best = types[name] or {}
+		local name, spellName = GetConsumableType(entry.link, entry.itemID)
+		if spellName and entry.requiredLevel <= playerLevel and IsBetterConsumable(entry, highest[spellName]) then
+			highest[spellName] = entry
+		end
+		local best = name and (types[name] or {})
+		if name then
 			types[name] = best
-			best.recovery = best.recovery or entry.recovery
+			best.recovery = best.recovery or entry.recovery or IsEatingSpell(spellName)
+		end
+		-- A leftover soon runs out: counted, it would outrank a full stack of lower food.
+		if name and not IsLeftoverFood({ itemID = entry.itemID, requiredLevel = entry.requiredLevel, stackCount = entry.count }) then
 			if IsBetterConsumable(entry, best.overall) then best.overall = entry end
 			if entry.requiredLevel <= playerLevel and IsBetterConsumable(entry, best.usable) then best.usable = entry end
 		end
 	end
-	return types
+	return types, highest
+end
+
+local function RefreshBestConsumables()
+	local now = GetTime()
+	if not bestConsumables or (now - bestConsumablesAt) > BEST_CONSUMABLES_TTL then
+		local ok, types, highest = pcall(BuildBestConsumables)
+		if not ok then JustJunk.Utils.Debug("Item", "Consumable scan failed: " .. tostring(types)) end
+		bestConsumables, bestConsumablesAt = ok and types or {}, now
+		highestBySpell = ok and highest or {}
+	end
 end
 
 local function GetBestOfType(itemData)
-	local now = GetTime()
-	if not bestConsumables or (now - bestConsumablesAt) > BEST_CONSUMABLES_TTL then
-		local ok, types = pcall(BuildBestConsumables)
-		if not ok then JustJunk.Utils.Debug("Item", "Consumable scan failed: " .. tostring(types)) end
-		bestConsumables, bestConsumablesAt = ok and types or {}, now
-	end
+	RefreshBestConsumables()
 	local name = GetConsumableType(itemData.itemLink, itemData.itemID)
 	return name and bestConsumables[name] or nil
+end
+
+-- Whether `rival` is another item, better than this one. Compared, not looked up, because
+-- this one may be in the bank or missing from the scan. No rival known: false, so kept.
+local function IsBeatenBy(itemData, rival)
+	return rival ~= nil and rival.itemID ~= itemData.itemID
+		and IsBetterConsumable(rival, { requiredLevel = itemData.requiredLevel or 0,
+			itemLevel = itemData.itemLevel or 0, count = itemData.stackCount or 1 })
+end
+
+-- Whether the bags hold a better one of its type: usable now, unless this one is itself
+-- for a later level.
+local function CarriesBetterOfType(itemData)
+	local best = GetBestOfType(itemData)
+	if not best then return false end
+	if (itemData.requiredLevel or 0) > (UnitLevel("player") or 0) then return IsBeatenBy(itemData, best.overall) end
+	return IsBeatenBy(itemData, best.usable)
 end
 
 -- True for the health, mana, food, drink or bandage you would reach for (best usable now,
@@ -1207,9 +1253,17 @@ end
 local function IsBestRecoveryConsumable(itemData)
 	if itemData.classID ~= JustJunk.ITEM_CLASS.CONSUMABLE or itemData.quality == 0 then return false end
 	local best = GetBestOfType(itemData)
-	if not (best and best.recovery) then return false end
-	return (best.usable ~= nil and best.usable.itemID == itemData.itemID)
-		or (best.overall ~= nil and best.overall.itemID == itemData.itemID)
+	return (IsRecoveryItem(itemData.itemID, itemData.subClassID) or (best ~= nil and best.recovery))
+		and not CarriesBetterOfType(itemData)
+end
+
+-- True unless the bags hold a better usable food or drink with the same use spell,
+-- leftovers and every buff included: the last of your best water is never sold.
+local function IsHighestCarried(itemData)
+	if itemData.classID ~= JustJunk.ITEM_CLASS.CONSUMABLE then return false end -- raw fish can be eaten too
+	RefreshBestConsumables()
+	local _, spellName = GetConsumableType(itemData.itemLink, itemData.itemID)
+	return not (spellName and IsBeatenBy(itemData, highestBySpell[spellName]))
 end
 
 -- A reagent for a recipe of any of the player's characters (as learned from their
@@ -1283,17 +1337,20 @@ local function BuildRecommendedItems()
 	return picks, anyFailed or listFailed
 end
 
--- Whether the bags hold another food for the same stat that is as good or better: with
--- Lean Bags only the best is kept. Compared, not looked up, because this one may be in the bank.
-local function CarriesBetterBuffFood(itemData)
-	local best = GetBestOfType(itemData)
-	local requiredLevel = itemData.requiredLevel or 0
-	local rival
-	if best and requiredLevel > (UnitLevel("player") or 0) then rival = best.overall
-	elseif best then rival = best.usable end
-	return rival ~= nil and rival.itemID ~= itemData.itemID
-		and not IsBetterConsumable({ requiredLevel = requiredLevel, itemLevel = itemData.itemLevel or 0,
-			count = itemData.stackCount or 1 }, rival)
+-- Why the helper would have you use this now, or nil. `failed`: it already failed to answer.
+local function GetHelperPickReason(itemData, failed)
+	local now = GetTime()
+	if not recommendedItems or (now - recommendedAt) > RECOMMENDED_TTL then
+		recommendedAt = now
+		recommendedItems, recommendationsFailed = BuildRecommendedItems()
+	end
+	local pick = recommendedItems[itemData.itemID]
+	if pick then return pick end
+	-- A helper that fails may have named it: a consumable is kept.
+	if (failed or recommendationsFailed) and itemData.classID == JustJunk.ITEM_CLASS.CONSUMABLE then
+		return "combat helper failed"
+	end
+	return nil
 end
 
 local function GetRecommendedReason(itemData)
@@ -1302,20 +1359,10 @@ local function GetRecommendedReason(itemData)
 	local category, failed = AskSpellDB("GetPrecombatBuffCategory", itemID)
 	failed = failed or (category ~= nil and type(category) ~= "string")
 	if category == "food" and not IsOutgrownConsumable(itemData)
-		and not (LeanBags() and FOREVER_FOOD[itemID] and CarriesBetterBuffFood(itemData)) then
+		and not (LeanBags() and FOREVER_FOOD[itemID] and CarriesBetterOfType(itemData)) then
 		return "pre-pull buff food"
 	end
-	local now = GetTime()
-	if not recommendedItems or (now - recommendedAt) > RECOMMENDED_TTL then
-		recommendedAt = now
-		recommendedItems, recommendationsFailed = BuildRecommendedItems()
-	end
-	if recommendedItems[itemID] then return recommendedItems[itemID] end
-	-- A helper that fails may have named it: a consumable is kept.
-	if (failed or recommendationsFailed) and itemData.classID == JustJunk.ITEM_CLASS.CONSUMABLE then
-		return "combat helper failed"
-	end
-	return nil
+	return GetHelperPickReason(itemData, failed)
 end
 
 -- Why the character needs this item, or nil: a crafting material for its recipes,
@@ -1323,14 +1370,17 @@ end
 -- offer, or one made for its class. Shared by selling and Make Room so neither can
 -- drop such items.
 local function GetSkillKeepReason(itemData)
-	if not IsLeftoverFood(itemData) then
-		local recommended = GetRecommendedReason(itemData)
-		if recommended then
-			return recommended
-		end
-		if IsBestRecoveryConsumable(itemData) then
-			return "best of its type"
-		end
+	local recommended, isBest
+	if IsLeftoverFood(itemData) then
+		recommended, isBest = GetHelperPickReason(itemData), IsHighestCarried(itemData)
+	else
+		recommended, isBest = GetRecommendedReason(itemData), IsBestRecoveryConsumable(itemData)
+	end
+	if recommended then
+		return recommended
+	end
+	if isBest then
+		return "best of its type"
 	end
 	local toolUser = GetProfessionToolUser(itemData)
 	if toolUser then

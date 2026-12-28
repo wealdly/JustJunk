@@ -44,7 +44,7 @@ read_globals = {
   "C_MerchantFrame",
   "C_PlayerInteractionManager",
   "C_QuestLog",
-  "C_SpellBook",
+  "C_Spell", "C_SpellBook",
   "C_Timer",
   "C_ToyBox",
   "C_TooltipInfo",

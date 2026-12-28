@@ -2634,14 +2634,19 @@ tests["lean bags lets go of food and drink you have outgrown or don't need"] = f
 	local function Food(count, level, id, spell) return { id or 4541, 0, 5, count, level, useSpell = spell or "Food" } end
 	for index, case in ipairs({
 		-- level, stacks, whether the first is sold, and was without Lean Bags
-		{ 22, { Food(9, 5) }, true, false },                                  -- the best left, but few and outgrown
+		{ 22, { Food(9, 5) }, false, false },                                 -- few and outgrown, but the best carried
 		{ 22, { Food(10, 5) }, false, false },                                -- a useful amount
-		{ 15, { Food(2, 5) }, true, false },                                  -- 10 levels
+		{ 22, { Food(2, 5), Food(20, 5, 4542) }, true, true },                -- plenty of the same tier beside it
+		{ 22, { Food(3, 1), Food(5, 5, 4542) }, true, true },                 -- the lower of two leftovers
+		{ 22, { Food(5, 5, 4542), Food(3, 1) }, false, false },               -- the higher of them
 		{ 26, { Food(20, 5), Food(5, 15, 4542) }, false, true },              -- 5 of a higher one don't outgrow it
-		{ 26, { Food(5, 15, 4542), Food(20, 5) }, true, false },
+		{ 26, { Food(5, 15, 4542), Food(20, 5) }, false, false },             -- nor is it sold for the lower stack
+		{ 22, { Food(2, 5), Food(20, 25, 4542) }, false, false },             -- the higher one can't be used yet
+		{ 22, { Food(9, 5, 1205, "Drink"), Food(18, 1, 159, "Drink") }, false, false }, -- the best water left
 		{ 14, { Food(2, 5) }, false, false },                                 -- still your tier
-		{ 22, { Food(2, 5, 1179, "Drink") }, true, false },                   -- even as the helper's pick
-		{ 22, { Food(1, 5, 4592, "Nutritious Food") }, true, false },         -- buff food leftover
+		{ 22, { Food(2, 1, 1179, "Drink"), Food(20, 5, 1205, "Drink") }, false, false }, -- the helper's pick
+		{ 22, { Food(1, 5, 4592, "Nutritious Food") }, false, false },        -- the only buff food
+		{ 22, { Food(1, 5, 4592, "Nutritious Food"), Food(20, 5, 5525, "Nutritious Food") }, true, false }, -- buff food leftover
 		{ 22, { Food(20, 5, 4592, "Nutritious Food") }, false, false },       -- best for its stat
 		{ 22, { Food(20, 15, 5525, "Nutritious Food"), Food(5, 20, 4457, "Nutritious Food") }, true, false }, -- not the best for it
 		{ 22, { Food(1, 1, 6657, "Savory Deviate Delight") }, false, false }, -- does something else
@@ -2658,6 +2663,105 @@ tests["lean bags lets go of food and drink you have outgrown or don't need"] = f
 		sell, reason = Decide(1)
 		assert(sell == case[3], index .. " lean: " .. tostring(reason))
 	end
+end
+
+tests["the only drink you carry is never sold"] = function()
+	for _, helper in ipairs({ false, { GetBestRecoveryItem = function(kind) return kind == "drink" and 1179 or nil end } }) do
+		for _, lean in ipairs({ false, true }) do
+			for _, level in ipairs({ 5, 15, 30, 60 }) do
+				for _, count in ipairs({ 1, 9, 10, 20 }) do
+					local e, Decide = LeanCharacter({}, { { 1179, 0, 5, count, 5, useSpell = "Drink" } })
+					e.level = level
+					e.LibStub = function(name) return name == "JustAC-SpellDB" and helper or nil end
+					e.settings.leanBags = lean
+					local sell, reason = Decide(1)
+					assert(not sell, count .. " at level " .. level .. ": " .. tostring(reason))
+				end
+			end
+		end
+	end
+end
+
+tests["food or drink that can't be compared with what you carry is kept"] = function()
+	for name, setup in pairs({
+		["no use spell name"] = function(e) e.C_Item.GetItemSpell = function() return nil end end,
+		["the use spell lookup fails"] = function(e) e.C_Item.GetItemSpell = function() error("changed") end end,
+		["the bag scan fails"] = function(e)
+			local decide = e.jj.ItemEngine.GetBagSlotDecision
+			e.jj.Utils.IterateBagSlots = function() error("changed") end
+			e.jj.ItemEngine.GetBagSlotDecision = decide
+		end,
+	}) do
+		for _, lean in ipairs({ false, true }) do
+			for _, count in ipairs({ 5, 20 }) do
+				local e, Decide = LeanCharacter({}, { { 1179, 0, 5, count, 5, useSpell = "Drink" } })
+				e.level = 30
+				e.settings.leanBags = lean
+				setup(e)
+				local sell, reason = Decide(1)
+				assert(not sell, name .. ", " .. count .. ": " .. tostring(reason))
+			end
+		end
+	end
+end
+
+tests["food filed outside the food subclass is food all the same"] = function()
+	local e, Decide = LeanCharacter({}, { { 238637, 0, 8, 20, 55, useSpell = "Food" }, { 4541, 0, 5, 20, 5, useSpell = "Food" } })
+	e.level = 60
+	local sell, reason = Decide(1)
+	assert(not sell and reason == "best of its type", tostring(reason))
+	assert(Decide(2), "the lower food is outgrown")
+end
+
+tests["food and drink are told by their use spell whatever subclass they are filed under"] = function()
+	for _, forever in ipairs({ false, true }) do
+		for _, spell in ipairs({ "Food", "Drink" }) do
+			local e = NewEnvironment(forever)
+			e.level = 40
+			e.C_Spell = { GetSpellName = function(id) return ({ [430] = "Drink", [433] = "Food" })[id] end }
+			local function Carry(slot, id, subClass, level)
+				local _, item = PutItemOf(e, slot, id, 0, subClass, 1, 1, nil, 20)
+				item.reqLevel, item.useSpell = level, spell
+			end
+			Carry(1, 33236, 8, 25)
+			local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+			assert(not sell, "alone: " .. tostring(reason))
+			Carry(2, 1179, 5, 5)
+			e.now = e.now + 5
+			sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+			assert(not sell, "beside a lower one: " .. tostring(reason))
+			assert(e.jj.ItemEngine.GetBagSlotDecision(0, 2), "the lower one is outgrown")
+		end
+	end
+end
+
+tests["the one food that restores mana as well is not outgrown by plain food"] = function()
+	local e, Decide = LeanCharacter({}, { { 3448, 0, 5, 3, 0, useSpell = "Food" }, { 4541, 0, 5, 20, 5, useSpell = "Food" } })
+	e.level = 12
+	for _, lean in ipairs({ false, true }) do
+		e.settings.leanBags = lean
+		local sell, reason = Decide(1)
+		assert(not sell, tostring(reason))
+	end
+end
+
+tests["the best drink in the bank is not junk"] = function()
+	local BANK = 7
+	local e = LeanCharacter({}, { { 159, 0, 5, 3, 1, useSpell = "Drink" } })
+	e.level = 30
+	e.bags[BANK], e.sizes[BANK] = e.bags[BANK] or {}, 1
+	local _, item = e.Put(BANK, 1, 1179, 5, 20, 1, 20)
+	item.classID, item.subClass, item.reqLevel, item.useSpell = 0, 5, 5, "Drink"
+	local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(BANK, 1)
+	assert(not sell, tostring(reason))
+end
+
+tests["lean bags does not keep raw fish as food"] = function()
+	local e, Decide = LeanCharacter({}, { { 4592, 7, 8, 4, 5, useSpell = "Food" } })
+	e.level = 22
+	e.settings.leanBags = true
+	local sell, reason = Decide(1)
+	assert(sell, tostring(reason))
 end
 
 tests["lean bags judges banked buff food against what you carry"] = function()
@@ -2774,10 +2878,15 @@ end
 tests["food and drink recommended before combat are kept"] = function()
 	local function Env(withLibrary)
 		local e = NewEnvironment(true)
+		e.level = 12
 		PutItemOf(e, 1, 13935, 0, 5, 10, 1, nil, 5)   -- Baked Salmon: Well Fed buff food
 		PutItemOf(e, 2, 4599, 0, 5, 10, 1, nil, 5)    -- recovery food pick
 		PutItemOf(e, 3, 1179, 0, 5, 10, 1, nil, 5)    -- recovery drink pick
 		PutItemOf(e, 4, 117, 0, 5, 10, 1, nil, 5)     -- other plain food
+		for slot, spell in ipairs({ "Nutritious Food", "Food", "Drink", "Food" }) do
+			e.items[e.bags[0][slot].hyperlink].useSpell = spell
+			e.items[e.bags[0][slot].hyperlink].reqLevel = slot == 4 and 1 or 5
+		end
 		if withLibrary then
 			local spellDB = {
 				GetPrecombatBuffCategory = function(id) return id == 13935 and "food" or nil end,
@@ -2802,7 +2911,10 @@ tests["food and drink recommended before combat are kept"] = function()
 	local junk = e.jj.ItemEngine.FindLowestValueJunkForLoot(link, 1, true)
 	assert(not junk or junk.itemID == 117, "make room never offers recommended food")
 	e = Env(false)
-	assert(e.jj.ItemEngine.GetBagSlotDecision(0, 1), "without the checklist nothing changes")
+	for slot = 1, 3 do
+		assert(not e.jj.ItemEngine.GetBagSlotDecision(0, slot), "without the checklist the best of each is kept")
+	end
+	assert(e.jj.ItemEngine.GetBagSlotDecision(0, 4), "lower food still sells")
 end
 
 -- A level 16 character carrying one consumable per entry, in slot order:
@@ -2905,6 +3017,14 @@ tests["outgrown consumables need four times the auction profit, crafting materia
 		e.settings.craftReagents = { ["Player-alt"] = { [171] = { [101] = 0 } } }
 	end), "a reagent for any of your characters is never outgrown")
 	assert(Keeps({ 6, "Food", { class = 7, subClass = 9, price = 60, count = 20 } }), "trade goods have no level rule")
+end
+
+tests["a better consumable in another subclass keeps the protection of its type"] = function()
+	for _, forever in ipairs({ false, true }) do
+		local e = Consumables(forever, {
+			{ 5, "First Aid", { subClass = 7, count = 20 } }, { 15, "First Aid", { subClass = 8, count = 20 } } })
+		AssertDecisions("bandages", e, { "outgrown consumable", "best of its type" })
+	end
 end
 
 tests["every stack of your best consumable is kept"] = function()
@@ -3130,7 +3250,7 @@ tests["consumables you would use are kept: best picks and your class's own"] = f
 		if slot == 5 then return { lines = { { leftText = "Classes: Rogue, Druid", leftColor = WHITE } } } end
 		if slot == 6 then return { lines = { { leftText = "Classes: Rogue", leftColor = RED } } } end
 	end }
-	for slot = 1, 6 do PutItemOf(e, slot, slot, 0, 5, 10, 1, nil, 5) end
+	for slot = 1, 6 do PutItemOf(e, slot, slot, 0, 8, 10, 1, nil, 5) end
 	local expected = { "recovery bandage", "best healing item", "pre-pull buff", false, "made for your class", false }
 	for slot = 1, 6 do
 		local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, slot)
