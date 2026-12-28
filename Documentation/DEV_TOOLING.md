@@ -47,7 +47,7 @@ updates. Add a row when JustJunk starts reading a new name.
 
 ## Forever recipe reagents
 
-`python tools/gen_forever_reagents.py <build>` downloads six of the client's tables for that build
+`python tools/gen_forever_reagents.py <build>` downloads eight of the client's tables for that build
 from https://wago.tools and rewrites [ForeverReagents.lua](../ForeverReagents.lua). Run it after a
 WoW Forever content patch; a recipe it misses is still learned when the profession window is opened.
 On 2026-12-23 the list for build 1.60.1.71542 held everything saved from the full profession windows
@@ -57,7 +57,9 @@ of a profession's recipes, so the list is used beside a reading, not only withou
 On 2026-12-27 the grey levels in `SkillLineAbility` agreed with what the windows had reported
 (`maxTrivialLevel`) for 1,948 of 1,949 reagents on whether they still gave skill; the other sat exactly
 at its limit. The skill a recipe needs is not in that table (nearly every row says 1), so Lean Bags goes
-by the skill at which it turns yellow. Lean Bags' list of vendor supplies is kept by hand in `ItemEngine.lua`.
+by the skill at which it turns yellow. The bandage list exists because item data cannot rank them: the
+eight from Linen to Heavy Mageweave all have required level 0 and item level 1, and their First Aid skill
+is in `ItemSparse` only, not in the item API. Lean Bags' list of vendor supplies is kept by hand in `ItemEngine.lua`.
 
 ## Runtime test sync
 

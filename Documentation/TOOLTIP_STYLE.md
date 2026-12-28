@@ -34,7 +34,8 @@ colour of its own: it takes its verdict's colour, since JustJunk's palette has n
 
 A line answers one question: will JustJunk sell this? **No line means JustJunk won't sell it.**
 
-- `sell` always shows, except for greys (the game already marks them).
+- `sell` always shows, except for greys (the game already marks them) and while Merchant Automation is off
+  (nothing sells by itself).
 - `keep` shows only when the reason is news. No line for a bare keep, an internal check (scoring
   failed, item level unknown, unsupported item class), or a keep the game's own tooltip already
   explains: legendary, key, bag, tabard, starts a quest, quest item, refundable, tradeable to group,
@@ -54,7 +55,7 @@ Sell: `no AH value`, `low AH value`, `too few for a slot`, `already known`, `mar
 `sell`, except an outgrown consumable's.
 
 Keep: `unknown value`, `AH value loading`, `no price source`, `couldn't check` (another addon or JustJunk itself failed), `AH +12 40` with the game's gold and silver coin icons after the numbers (what auctioning gains over vendoring after costs, followed by `each` for consumables and trade goods, which are judged per item; copper is dropped once there is silver, silver from 100 gold up; an icon counts as one character for the 40-character rule; in colour-blind mode the letters g, s, c replace the icons, since the coins differ by colour alone; `worth auctioning` only if the amount is unreadable), `above sell quality`, `<category> selling off`
-(`junk selling off` for greys), `not learned`, `marked to keep`, `collectible`, `housing`,
+(`junk selling off` for greys), `not learned`, `open it first`, `no AH scan yet`, `marked to keep`, `collectible`, `housing`,
 `crafting material`, `<Profession> material`, `<Profession> tool`, `for your class`,
 `decipherable`, `soulbound consumable`, `buff food`, `buff item`, `healing item`, `recovery food`,
 `recovery drink`, `bandage`, `best you have`, `to disenchant`, `disenchant for skill`, `fishing gear`,

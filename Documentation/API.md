@@ -119,8 +119,15 @@ The stack sale `no AH value, safe to sell` also needs a source that looked:
 `MarketEngine.HasSourceFor(itemLink)` is true when an installed source prices this kind of item
 (any source, or a `gearOnly` one for weapons and armor). When it is false the stack is kept with
 the reason `no price source, auction value unknown` and price source `"no_data"`;
-`GetValueState` gives `nil` there, so the `update AH values` note stays away. The two unpriced
-gear sales, greys and bound items do not ask. Not checked in game.
+`GetValueState` gives `nil` there, so the `update AH values` note stays away.
+`MarketEngine.HasLookedFor(itemLink)` is stricter: one of those sources must have read an auction
+house, told by a recent reading (see [Scan recency](#scan-recency)) or by prices of any age for
+three of the five reference commodities, since a single search or posting saves one price
+(OneForAll, which has none, by having a scan of this realm and faction). An Auctionator without a scan of this realm and faction has no price for
+anything, which is not "no auction value": the stack is kept as `no auction house scan yet`. The
+sale `unpriced gear you can't use` asks the same for green gear, which is then kept as
+`non-grey item, unknown market value`; white gear, greys and bound items do not ask. Not checked
+in game.
 
 The sources, their order and their functions are one table, `SOURCES` in
 [MarketEngine.lua](../MarketEngine.lua); a new source is added there and nowhere else. A price
@@ -139,6 +146,13 @@ trusted, then why:
 | `"old"` | The source reports an age above `MarketEngine.OLD_PRICE_DAYS` (7) days, or marks the price old itself |
 | `"missing"` | A price source that prices this kind of item is installed, none has a price, and no reading of the last `OLD_PRICE_DAYS` days would have priced the item (see [Scan recency](#scan-recency)). OneForAll prices weapons and armor only (`gearOnly`; `C_Item.GetItemInfoInstant` gives an equip location and item class Weapon or Armor), so by itself it leaves no other kind of item missing. Every other source counts for every item |
 | `nil` | No price source is installed (`"no price source installed"`), or none that prices this kind of item (`"no installed price source prices this kind of item"`); or one has not read its prices yet (`"a price source has not read its prices yet"`, where `GetPrice` answered `"pending"`); or a recent reading would have priced the item and it was not listed (`"no price after a recent scan"`); or a source failed to answer (`"a price source failed to answer"`): nothing the player could update. On WoW Forever also an old Oribos Exchange price after such a reading (`"..., not listed in a recent scan"`): `GetPrice` still returns that price |
+
+Some prices for a piece of gear cover any of its versions, not this one ("of the Wolf", or this
+item level): Auctionator's when `IsAuctionDataExactByItemLink` says it never saw this version,
+Mastercraft's (one price per item ID) and BootyBayBroker's item figure. Such a price never wins
+for being first, however fresh: a fresh price for this version does, and without one the highest
+of all the prices is used. The state is that of the price used, so an old highest price
+still asks for an update.
 
 Age comes only from functions read in the installed addons' source on 2026-12-13, each behind
 `rawget`, a type check and `pcall`. A missing function, an error or a non-number is "no age", and
@@ -362,7 +376,7 @@ JustLoot checks `type(...) == "function"` before each call, so either addon work
 
 | Function | Contract |
 |---|---|
-| `JustJunk.OnLootStalled()` | JustLoot stopped auto-looting with items left (bags full or stuck). If loot is still open, JustJunk runs its Make Room check at once and may offer to replace junk. Without a bags-full error in the same frame, nothing is said when every item left fits in a free bag slot (`ItemEngine.HasRoomFor`: an ordinary bag, or a special bag or the reagent bag for what it holds). |
+| `JustJunk.OnLootStalled()` | JustLoot stopped auto-looting with items left (bags full or stuck). If loot is still open, JustJunk runs its Make Room check at once and may offer to replace junk. Without a bags-full error in the same frame, nothing is said when every item left fits on stacks already carried or in a free bag slot (`ItemEngine.HasRoomFor`: an ordinary bag, or a special bag or the reagent bag for what it holds). |
 | `JustJunk.SetAutoLootActive(active)` | `true` while JustLoot is looting; Make Room waits until it is `false`. `LOOT_CLOSED` also clears it. |
 | `JustJunk.ItemEngine.GetLootPriority(itemLink, lootCount, isQuestItem, questID)` | Returns `isQuest` (boolean: the flag, a positive `questID`, a quest-class item or quest binding) and `value` in copper: the higher of vendor price and market price, times `lootCount`. Market price is only looked up for non-grey items with no binding, bind on equip or bind on use. |
 
