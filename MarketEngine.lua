@@ -131,6 +131,8 @@ local function GetTSMPrice(itemLink)
 	return 0, nil, anyFailed
 end
 
+local IsGear
+
 local function GetAuctionatorPrice(itemLink)
 	local itemID = JustJunk.Utils.GetItemIDFromLink(itemLink)
 	if not itemID or not CheckAuctionator() then return 0 end
@@ -169,6 +171,15 @@ local function AuctionatorNumber(func, arg)
 	local success, value = pcall(func, AUCTIONATOR_CALLER_ID, arg)
 	if success and type(value) == "number" then return value end
 	return nil
+end
+
+-- Whether Auctionator's price for a piece of gear is the cheapest of any version, because it
+-- has never seen this one ("of the Wolf", or this item level).
+local function IsAuctionatorAnyVersion(itemLink)
+	local api = rawget(_G, "Auctionator").API.v1
+	if type(api.IsAuctionDataExactByItemLink) ~= "function" or not IsGear(itemLink) then return false end
+	local ok, exact = pcall(api.IsAuctionDataExactByItemLink, AUCTIONATOR_CALLER_ID, itemLink)
+	return ok and exact == false
 end
 
 -- Days since Auctionator last saw the item listed, by link, else by item ID. For gear never
@@ -243,7 +254,7 @@ end
 
 -- Weapons and armor that can be worn, by the game's instant item data. An item whose
 -- kind it cannot tell is not gear.
-local function IsGear(itemLink)
+function IsGear(itemLink)
 	local itemApi = rawget(_G, "C_Item")
 	local instant = type(itemApi) == "table" and itemApi.GetItemInfoInstant
 	if type(instant) ~= "function" then return false end
@@ -444,6 +455,11 @@ local function GetMastercraftAge(itemLink)
 	return DaysSince(seenAt)
 end
 
+-- It has one price per item ID, the cheapest of any version.
+local function IsMastercraftAnyVersion(itemLink)
+	return select(3, OneForAllVariantKey(itemLink)) == true and IsGear(itemLink)
+end
+
 ----------------------------------------------------------------------
 -- BootyBayBroker
 -- Only the calls its API.md documents, on the read-only global table
@@ -555,6 +571,10 @@ local function GetBootyBayBrokerPrice(itemLink)
 	return copper or 0, note, failed
 end
 
+local function IsBootyBayBrokerAnyVersion(itemLink)
+	return select(3, BootyBayBrokerLookup(itemLink)) == ITEM_FIGURE_NOTE and IsGear(itemLink)
+end
+
 local function GetBootyBayBrokerAge(itemLink)
 	local copper, age, note = BootyBayBrokerLookup(itemLink)
 	if not copper then return nil end
@@ -634,6 +654,7 @@ end
 --   price     the price (0 without one), a note on it, and true when it failed to answer
 --   age       the price's age in days (nil when it cannot say), a note, then true when the
 --             price is old whatever its age
+--   anyVersion true when its price for the link covers any version of that piece of gear
 --   ready     false while it has no answer yet (not the same as no price)
 --   recent    true when a reading from the last OLD_PRICE_DAYS days would have priced the
 --             item had it been listed
@@ -644,17 +665,19 @@ local SOURCES = {
 	{ id = "tsm", name = "TSM", label = "TSM (TradeSkillMaster)", addon = "TradeSkillMaster",
 		check = CheckTSM, price = GetTSMPrice },
 	{ id = "auctionator", name = "Auctionator", addon = "Auctionator",
-		check = CheckAuctionator, price = GetAuctionatorPrice, age = GetAuctionatorAge, recent = IsAuctionatorScanRecent },
+		check = CheckAuctionator, price = GetAuctionatorPrice, age = GetAuctionatorAge, recent = IsAuctionatorScanRecent,
+		anyVersion = IsAuctionatorAnyVersion },
 	{ id = "oribos", name = "Oribos Exchange", addon = "OribosExchange", filler = JustJunk.IS_FOREVER,
 		check = CheckOribos, price = GetOribosPrice, age = GetOribosAge, recent = IsOribosDataRecent },
 	{ id = "oneforall", name = "OneForAll", label = "OneForAll (gear scan)", addon = "OneForAll", gearOnly = true,
 		check = CheckOneForAll, price = GetOneForAllPrice, age = GetOneForAllAge, recent = IsOneForAllScanRecent },
 	-- No recent: its scan follows its own list of items, not the whole market.
 	{ id = "mastercraft", name = "Mastercraft", addon = "Mastercraft",
-		check = CheckMastercraft, price = GetMastercraftPrice, age = GetMastercraftAge },
+		check = CheckMastercraft, price = GetMastercraftPrice, age = GetMastercraftAge,
+		anyVersion = IsMastercraftAnyVersion },
 	{ id = "bootybaybroker", name = "BootyBayBroker", addon = "BootyBayBroker", ready = IsBootyBayBrokerReady,
 		check = CheckBootyBayBroker, price = GetBootyBayBrokerPrice, age = GetBootyBayBrokerAge,
-		recent = IsBootyBayBrokerDeliveryRecent },
+		recent = IsBootyBayBrokerDeliveryRecent, anyVersion = IsBootyBayBrokerAnyVersion },
 }
 JustJunk.MarketEngine.SOURCES = SOURCES
 for _, config in ipairs(SOURCES) do SOURCES[config.id] = config end
@@ -794,8 +817,9 @@ function JustJunk.MarketEngine.GetPrice(itemLink, preferredSource)
 
 	-- Try sources in order: the first fresh price wins, else the first old one. On WoW
 	-- Forever Oribos Exchange, asked last, also waits for a source still loading, and its
-	-- old price replaces an older one.
-	local oldPrice, oldSource, oldAge, pending, anyFailed
+	-- old price replaces an older one. A price for any version of a piece of gear settles nothing,
+	-- however fresh: unless a source has a fresh one for this version, the highest is used.
+	local oldPrice, oldSource, oldAge, highestPrice, highestSource, hasAnyVersion, pending, anyFailed
 	for _, config in ipairs(tryOrder) do
 		if IsAvailable(config) then
 			if IsSourcePending(config) then
@@ -805,9 +829,12 @@ function JustJunk.MarketEngine.GetPrice(itemLink, preferredSource)
 				anyFailed = anyFailed or failed
 				if price > 0 then
 					local age, _, isOld = GetPriceAge(config, itemLink)
-					if not isOld and not (config.filler and pending) then
+					local isAnyVersion = select(2, Ask(config, "anyVersion", itemLink)) == true
+					if not isOld and not isAnyVersion and not (config.filler and pending) then
 						return Keep(itemLink, price, config.id)
 					end
+					hasAnyVersion = hasAnyVersion or isAnyVersion
+					if not highestPrice or price > highestPrice then highestPrice, highestSource = price, config.id end
 					if not oldSource or (config.filler and age and oldAge and age < oldAge) then
 						oldPrice, oldSource, oldAge = price, config.id, age
 					end
@@ -818,6 +845,7 @@ function JustJunk.MarketEngine.GetPrice(itemLink, preferredSource)
 
 	-- An old price is not acted on while a source that may hold a newer one is loading or broken.
 	if oldSource and not pending and not anyFailed then
+		if hasAnyVersion then return Keep(itemLink, highestPrice, highestSource) end
 		return Keep(itemLink, oldPrice, oldSource)
 	end
 
@@ -842,6 +870,27 @@ local function HasRecentReading(itemLink)
 				recent = Remember(config.id .. " recent", function() return select(2, Ask(config, "recent")) == true end)
 			end
 			if recent then return true end
+		end
+	end
+	return false
+end
+
+-- Whether a source that prices this kind of item has read an auction house at all, which an addon
+-- without a scan of this realm and faction has not. A search or a posting saves the price of one
+-- item, so without a recent reading it takes prices, of any age, for several reference commodities.
+function JustJunk.MarketEngine.HasLookedFor(itemLink)
+	if HasRecentReading(itemLink) then return true end
+	for _, config in ipairs(SOURCES) do
+		if config.gearOnly then
+			if IsAvailable(config) and IsGear(itemLink) and OneForAllScan() then return true end
+		elseif IsAvailable(config) and Remember(config.id .. " looked", function()
+			local priced = 0
+			for _, itemID in ipairs(REFERENCE_ITEM_IDS) do
+				if GetPriceBySource(config, "item:" .. itemID) > 0 then priced = priced + 1 end
+			end
+			return priced >= REFERENCE_ITEMS_FOR_SCAN
+		end) then
+			return true
 		end
 	end
 	return false

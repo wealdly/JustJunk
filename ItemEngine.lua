@@ -62,7 +62,9 @@ local EQUIPMENT_SLOT_MAP = {
 	["INVTYPE_WEAPONOFFHAND"] = JustJunk.INVENTORY_SLOTS.OFFHAND,
 	["INVTYPE_SHIELD"] = JustJunk.INVENTORY_SLOTS.OFFHAND,
 	["INVTYPE_HOLDABLE"] = JustJunk.INVENTORY_SLOTS.OFFHAND,
-	["INVTYPE_RANGED"] = JustJunk.INVENTORY_SLOTS.RANGED,
+	-- Retail has no ranged slot: bows, guns, crossbows and wands go in the main hand.
+	["INVTYPE_RANGED"] = JustJunk.IS_FOREVER and JustJunk.INVENTORY_SLOTS.RANGED or JustJunk.INVENTORY_SLOTS.MAINHAND,
+	["INVTYPE_RANGEDRIGHT"] = JustJunk.IS_FOREVER and JustJunk.INVENTORY_SLOTS.RANGED or JustJunk.INVENTORY_SLOTS.MAINHAND,
 }
 
 ----------------------------------------------------------------------
@@ -568,6 +570,7 @@ local ALWAYS_KEEP_ITEMS = {
 	[4471] = true,                                  -- Flint and Tinder (tool for the Basic Campfire Kit)
 	[269716] = true,                                -- Keen Skinning Knife
 	[285280] = true, [285281] = true,               -- Mithril, Arcanite Blacksmith Hammer
+	[11825] = true, [11826] = true,                 -- Pet Bombling, Lil' Smoky (pets filed as consumables)
 	[7148] = true, [18587] = true,                  -- Goblin Jumper Cables, XL
 	[18984] = true, [18986] = true, [260823] = true, -- Engineer teleporters
 	[260819] = true, [260820] = true, [260821] = true, -- Engineer teleporters (trinkets)
@@ -781,9 +784,16 @@ end
 -- for armor). WoW Forever knows every recipe from the shipped list; a reagent it lacks, and
 -- all of Retail, goes by the profession window: each stored reagent maps to the highest
 -- skill at which a recipe using it still gives points (0: none does; true: stored before
--- this was recorded, so unknown and kept).
+-- this was recorded, so unknown and kept). On Retail that skill is on the scale of the
+-- recipe's own expansion, which the profession's rank is not: there it only tells that the
+-- last reading found a recipe that still gave points.
 local function LevelingMaterialsOnly()
 	return JustJunk.ConfigModule.Get("merchant", "levelingMaterialsOnly") == true
+end
+
+local function StillGivesSkill(read, rank)
+	if read == true then return true end
+	return read > (JustJunk.IS_FOREVER and rank or 0)
 end
 
 -- Lean Bags keeps a material only for recipes that give skill now or soon. The skill a recipe
@@ -871,7 +881,7 @@ local function GetSkillUse(itemID, sources, reach, visited)
 		elseif products == SALVAGED then
 			name, isNeededFurther = name or profession.name, true
 		elseif read then
-			if read == true or read > profession.rank or not KnowsRecipes(sources, skillLine) then
+			if StillGivesSkill(read, profession.rank) or not KnowsRecipes(sources, skillLine) then
 				name, isNeededFurther = name or profession.name, true
 			end
 			for product in (products or ""):gmatch("%d+") do AddProduct(tonumber(product), profession) end
@@ -882,6 +892,8 @@ end
 
 local function IsLeanMaterial(itemData, recipeCount, fewestUnits, isNeededFurther)
 	if LEAN_VENDOR_SUPPLIES[itemData.itemID] then return false end
+	-- One that does not stack (the rod for the next runed rod) is needed once, not in numbers.
+	if itemData.classID == JustJunk.ITEM_CLASS.TRADEGOOD and itemData.maxStackSize == 1 then return true end
 	return isNeededFurther or recipeCount > LEAN_SIDE_RECIPES
 		or not HasFewerThan(itemData, LEAN_MIN_CRAFTS * fewestUnits)
 end
@@ -977,11 +989,16 @@ local function ScanProfessionWindow()
 			end
 		end
 		local info = tradeSkill.GetRecipeInfo and tradeSkill.GetRecipeInfo(recipeID)
+		local skill = rank
+		if not JustJunk.IS_FOREVER then
+			local own = tradeSkill.GetProfessionInfoByRecipeID and tradeSkill.GetProfessionInfoByRecipeID(recipeID)
+			skill = own and own.skillLevel or 0 -- unknown: every recipe counts
+		end
 		local skillUpTo = 0
 		if info and type(info.maxTrivialLevel) == "number"
 			and info.relativeDifficulty ~= TRIVIAL_DIFFICULTY
 			and not (info.learned and info.canSkillUp == false)
-			and (info.relativeDifficulty ~= nil or info.maxTrivialLevel > rank) then
+			and (info.relativeDifficulty ~= nil or info.maxTrivialLevel > skill) then
 			skillUpTo = info.maxTrivialLevel
 		end
 		local schematic = tradeSkill.GetRecipeSchematic(recipeID, false)
@@ -1074,9 +1091,9 @@ end
 -- between the two). The cheap stack you eat, and a low food kept only for its buff (Retail's
 -- speed foods), are each kept beside higher food that buffs something else.
 --
--- For each type in the bags: the best one usable now, and the best one overall (food
--- for a later level). Higher required level wins, then item level, then the bigger
--- stack. Cached briefly, since every consumable slot asks.
+-- One of a type goes only when the bags hold enough better ones that can be used now (or,
+-- for food for a later level, better ones at all). Better is a higher required and item
+-- level, then the bigger stack. Cached briefly, since every consumable slot asks.
 local CONSUMABLE_SUBCLASS = Enum.ItemConsumableSubclass or {}
 local RECOVERY_SUBCLASSES = {
 	[CONSUMABLE_SUBCLASS.Potion or 1] = true,
@@ -1084,8 +1101,8 @@ local RECOVERY_SUBCLASSES = {
 	[CONSUMABLE_SUBCLASS.Bandage or 7] = true,
 }
 local BEST_CONSUMABLES_TTL = 2
-local bestConsumables, bestConsumablesAt = nil, nil
-local highestBySpell = {}
+local bestConsumables, bestConsumablesAt, bestConsumablesLevel = nil, nil, nil
+local carriedBySpell, carriedCounts = {}, {}
 
 local buffFoodStats = nil
 
@@ -1136,11 +1153,26 @@ local function GetConsumableType(itemLink, itemID)
 	return spellName, spellName
 end
 
+-- The First Aid skill of the bandages that work everywhere; their levels do not rank them.
+local FOREVER_BANDAGES = JustJunk.FOREVER_BANDAGES or {}
+local FIRST_AID_SKILL_LINE = 129
+
+-- WoW Forever has a few potions and foods far stronger than their required level says.
+local LEVEL_FREE_ITEM_LEVEL = 20
+
+-- Whether one can stand in for the other. Where the levels disagree or say nothing, neither can.
 local function IsBetterConsumable(candidate, current)
-	if not current then return true end
-	if candidate.requiredLevel ~= current.requiredLevel then return candidate.requiredLevel > current.requiredLevel end
-	if candidate.itemLevel ~= current.itemLevel then return candidate.itemLevel > current.itemLevel end
-	return candidate.count > current.count
+	local skill, currentSkill = FOREVER_BANDAGES[candidate.itemID], FOREVER_BANDAGES[current.itemID]
+	if skill or currentSkill then
+		if not (skill and currentSkill) then return false end
+		if skill ~= currentSkill then return skill > currentSkill end
+		return candidate.count > current.count
+	end
+	if current.itemLevel <= 1 and current.requiredLevel == 0 then return candidate.requiredLevel > 0 end
+	if JustJunk.IS_FOREVER and current.requiredLevel <= 1 and current.itemLevel >= LEVEL_FREE_ITEM_LEVEL then return false end
+	if candidate.requiredLevel < current.requiredLevel or candidate.itemLevel < current.itemLevel then return false end
+	return candidate.requiredLevel > current.requiredLevel or candidate.itemLevel > current.itemLevel
+		or candidate.count > current.count
 end
 
 -- Food and drink come in tiers this many levels apart.
@@ -1160,9 +1192,9 @@ local function IsLeftoverFood(itemData)
 		and HasFewerThan(itemData, LEAN_FOOD_AMOUNT)
 end
 
--- Some food and drink is filed under other subclasses.
+-- Some food, drink and one bandage are filed under other subclasses.
 local function IsRecoveryItem(itemID, subClassID)
-	return RECOVERY_SUBCLASSES[subClassID] or FOREVER_FOOD[itemID] or false
+	return RECOVERY_SUBCLASSES[subClassID] or FOREVER_FOOD[itemID] or FOREVER_BANDAGES[itemID] ~= nil
 end
 
 -- The use spells most food and drink share, in the client's language.
@@ -1173,54 +1205,65 @@ local function IsEatingSpell(spellName)
 	return spellName == C_Spell.GetSpellName(FOOD_SPELL) or spellName == C_Spell.GetSpellName(DRINK_SPELL)
 end
 
+local function IsUsableNow(itemID, requiredLevel)
+	if (requiredLevel or 0) > (UnitLevel("player") or 0) then return false end
+	local skill = FOREVER_BANDAGES[itemID]
+	if not skill then return true end
+	local firstAid = GetPlayerProfessions()[FIRST_AID_SKILL_LINE]
+	return firstAid ~= nil and firstAid.rank >= skill
+end
+
+-- What the bags hold of each type and of each use spell, then how many of each item.
 local function BuildBestConsumables()
-	local owned = {}
+	local owned, counts = {}, {}
 	for bag, slot in JustJunk.Utils.IterateBagSlots() do
 		local info = C_Container.GetContainerItemInfo(bag, slot)
 		if info and info.hyperlink and info.itemID then
-			local _, _, quality, itemLevel, requiredLevel, _, _, _, _, _, _, classID, subClassID = C_Item.GetItemInfo(info.hyperlink)
+			local _, _, quality, itemLevel, requiredLevel, _, _, maxStack, _, _, vendorPrice, classID, subClassID = C_Item.GetItemInfo(info.hyperlink)
 			-- An item marked to sell is going: it is no one's best.
 			if classID == JustJunk.ITEM_CLASS.CONSUMABLE and quality and quality > 0
 				and GetOverrideMode(info.itemID) ~= "sell" then
 				local entry = owned[info.itemID]
 				if not entry then
 					entry = { itemID = info.itemID, link = info.hyperlink, itemLevel = itemLevel or 0,
-						requiredLevel = requiredLevel or 0, recovery = IsRecoveryItem(info.itemID, subClassID), count = 0 }
+						requiredLevel = requiredLevel or 0, recovery = IsRecoveryItem(info.itemID, subClassID),
+						-- Conjured food and water have no vendor price, and vanish: nothing goes for them.
+						lasts = (vendorPrice or 0) > 0, maxStackSize = maxStack, count = 0, stays = {} }
 					owned[info.itemID] = entry
 				end
 				entry.count = entry.count + (info.stackCount or 1)
+				counts[info.itemID] = entry.count
 			end
 		end
 	end
 
-	local playerLevel = UnitLevel("player") or 0
-	local types, highest = {}, {}
+	local types, bySpell = {}, {}
 	for _, entry in pairs(owned) do
 		local name, spellName = GetConsumableType(entry.link, entry.itemID)
-		if spellName and entry.requiredLevel <= playerLevel and IsBetterConsumable(entry, highest[spellName]) then
-			highest[spellName] = entry
-		end
-		local best = name and (types[name] or {})
+		entry.usable = IsUsableNow(entry.itemID, entry.requiredLevel)
 		if name then
-			types[name] = best
-			best.recovery = best.recovery or entry.recovery or IsEatingSpell(spellName)
-		end
-		-- A leftover soon runs out: counted, it would outrank a full stack of lower food.
-		if name and not IsLeftoverFood({ itemID = entry.itemID, requiredLevel = entry.requiredLevel, stackCount = entry.count }) then
-			if IsBetterConsumable(entry, best.overall) then best.overall = entry end
-			if entry.requiredLevel <= playerLevel and IsBetterConsumable(entry, best.usable) then best.usable = entry end
+			types[name] = types[name] or { carried = {} }
+			types[name].recovery = types[name].recovery or entry.recovery or IsEatingSpell(spellName)
+			bySpell[spellName] = bySpell[spellName] or {}
+			if entry.lasts then
+				table.insert(bySpell[spellName], entry)
+				-- A leftover may go itself, so it lets nothing else go.
+				if not IsLeftoverFood({ itemID = entry.itemID, requiredLevel = entry.requiredLevel, stackCount = entry.count }) then
+					table.insert(types[name].carried, entry)
+				end
+			end
 		end
 	end
-	return types, highest
+	return types, bySpell, counts
 end
 
 local function RefreshBestConsumables()
-	local now = GetTime()
-	if not bestConsumables or (now - bestConsumablesAt) > BEST_CONSUMABLES_TTL then
-		local ok, types, highest = pcall(BuildBestConsumables)
+	local now, level = GetTime(), UnitLevel("player")
+	if not bestConsumables or (now - bestConsumablesAt) > BEST_CONSUMABLES_TTL or level ~= bestConsumablesLevel then
+		local ok, types, bySpell, counts = pcall(BuildBestConsumables)
 		if not ok then JustJunk.Utils.Debug("Item", "Consumable scan failed: " .. tostring(types)) end
-		bestConsumables, bestConsumablesAt = ok and types or {}, now
-		highestBySpell = ok and highest or {}
+		bestConsumables, bestConsumablesAt, bestConsumablesLevel = ok and types or {}, now, level
+		carriedBySpell, carriedCounts = ok and bySpell or {}, ok and counts or {}
 	end
 end
 
@@ -1230,26 +1273,52 @@ local function GetBestOfType(itemData)
 	return name and bestConsumables[name] or nil
 end
 
--- Whether `rival` is another item, better than this one. Compared, not looked up, because
--- this one may be in the bank or missing from the scan. No rival known: false, so kept.
-local function IsBeatenBy(itemData, rival)
-	return rival ~= nil and rival.itemID ~= itemData.itemID
-		and IsBetterConsumable(rival, { requiredLevel = itemData.requiredLevel or 0,
-			itemLevel = itemData.itemLevel or 0, count = itemData.stackCount or 1 })
+-- How many better ones must be carried before one may go: half a stack, up to this many.
+local ENOUGH_BETTER = 10
+
+local function EnoughBetter(itemData)
+	return math.min(ENOUGH_BETTER, math.ceil((itemData.maxStackSize or 1) / 2))
 end
 
--- Whether the bags hold a better one of its type: usable now, unless this one is itself
--- for a later level.
+local function HoldsBetter(current, carried, enough, aboveLevel)
+	local usable = IsUsableNow(current.itemID, current.requiredLevel)
+	local better = 0
+	for _, rival in ipairs(carried) do
+		if rival.itemID ~= current.itemID and (rival.usable or not usable)
+			and not (aboveLevel and rival.requiredLevel <= current.requiredLevel)
+			and IsBetterConsumable(rival, current) then
+			-- One that may go itself, for better ones yet, lets nothing else go.
+			if rival.stays[carried] == nil then
+				local enoughForRival = EnoughBetter(rival)
+				if IsLeftoverFood({ itemID = rival.itemID, requiredLevel = rival.requiredLevel, stackCount = rival.count }) then
+					enoughForRival = math.min(enoughForRival, rival.count)
+				end
+				rival.stays[carried] = not HoldsBetter(rival, carried, enoughForRival)
+			end
+			if rival.stays[carried] then better = better + rival.count end
+		end
+	end
+	return better > 0 and better >= enough
+end
+
+-- Whether `carried` holds at least `enough` units better than this item: usable now, unless
+-- this one is itself for a later level. Compared, not looked up, because this one may be in
+-- the bank or missing from the scan. None known: false, so kept.
+local function CarriesBetter(itemData, carried, enough, aboveLevel)
+	-- The item level the scan read, not the slot's own (itemData.itemLevel).
+	local _, _, _, itemLevel = C_Item.GetItemInfo(itemData.itemLink)
+	return HoldsBetter({ itemID = itemData.itemID, requiredLevel = itemData.requiredLevel or 0, itemLevel = itemLevel or 0,
+		count = math.max(carriedCounts[itemData.itemID] or 0, itemData.stackCount or 1) }, carried or {}, enough, aboveLevel)
+end
+
 local function CarriesBetterOfType(itemData)
 	local best = GetBestOfType(itemData)
-	if not best then return false end
-	if (itemData.requiredLevel or 0) > (UnitLevel("player") or 0) then return IsBeatenBy(itemData, best.overall) end
-	return IsBeatenBy(itemData, best.usable)
+	return best ~= nil and CarriesBetter(itemData, best.carried, EnoughBetter(itemData))
 end
 
--- True for the health, mana, food, drink or bandage you would reach for (best usable now,
--- or best for a later level): never sold, however low its level or many its stacks, so a
--- sale can't leave you without.
+-- True for the health, mana, food, drink or bandage you would reach for (now, or at a
+-- later level): never sold, however low its level or many its stacks, so a sale can't leave
+-- you without.
 local function IsBestRecoveryConsumable(itemData)
 	if itemData.classID ~= JustJunk.ITEM_CLASS.CONSUMABLE or itemData.quality == 0 then return false end
 	local best = GetBestOfType(itemData)
@@ -1257,13 +1326,14 @@ local function IsBestRecoveryConsumable(itemData)
 		and not CarriesBetterOfType(itemData)
 end
 
--- True unless the bags hold a better usable food or drink with the same use spell,
--- leftovers and every buff included: the last of your best water is never sold.
+-- For a leftover: true unless the bags hold as many better usable ones with the same use
+-- spell, every buff included. The last of your best water is never sold.
 local function IsHighestCarried(itemData)
 	if itemData.classID ~= JustJunk.ITEM_CLASS.CONSUMABLE then return false end -- raw fish can be eaten too
 	RefreshBestConsumables()
 	local _, spellName = GetConsumableType(itemData.itemLink, itemData.itemID)
-	return not (spellName and IsBeatenBy(itemData, highestBySpell[spellName]))
+	local enough = math.min(EnoughBetter(itemData), math.max(carriedCounts[itemData.itemID] or 0, itemData.stackCount or 1))
+	return not (spellName and CarriesBetter(itemData, carriedBySpell[spellName], enough))
 end
 
 -- A reagent for a recipe of any of the player's characters (as learned from their
@@ -1279,7 +1349,7 @@ local function IsKnownReagent(itemData)
 end
 
 -- A consumable is outgrown when its required level is a full tier below yours (food
--- and drink come in tiers 10 levels apart) and you carry a better usable one of its
+-- and drink come in tiers 10 levels apart) and you carry enough better usable ones of its
 -- type. Only potions, food, drink and bandages: their best is always kept, so
 -- outgrowing one can never leave you with none of the type. Its automatic keeps then
 -- lapse, and only a clearly better auction profit (this many times the keep-above value)
@@ -1293,7 +1363,7 @@ local function IsOutgrownConsumable(itemData)
 	local requiredLevel = itemData.requiredLevel or 0
 	if requiredLevel <= 0 or requiredLevel > (UnitLevel("player") or 0) - OUTGROWN_LEVELS then return false end
 	local best = GetBestOfType(itemData)
-	if not (best and best.recovery and best.usable and best.usable.requiredLevel > requiredLevel) then
+	if not (best and best.recovery and CarriesBetter(itemData, best.carried, EnoughBetter(itemData), true)) then
 		return false
 	end
 	return not IsKnownReagent(itemData)
@@ -1721,7 +1791,9 @@ local function CheckAuctionValue(itemData, keepAbove, valuePerSlot)
 		if valuePerSlot then
 			-- Stackable commodities with no findable price aren't worth a bag slot.
 			unpricedSale = "no AH value, safe to sell"
-		elseif itemData.quality <= 2 and (IsUnusableGear(itemData)
+		-- (A tradeable green can be worth auctioning, so for one an addon must have looked.)
+		elseif (itemData.quality < 2 or (itemData.quality == 2 and JustJunk.MarketEngine.HasLookedFor(itemData.itemLink)))
+			and (IsUnusableGear(itemData)
 			or (not JustJunk.IS_FOREVER and IsWrongArmorTypeForClass(itemData))) then
 			-- Common or uncommon gear this class can never use has no reason to stay
 			-- for want of a price: sold. Rarer pieces may carry auction value we can't
@@ -1753,6 +1825,9 @@ local function CheckAuctionValue(itemData, keepAbove, valuePerSlot)
 		-- and found none. With no source that prices it, nobody looked: kept.
 		if valuePerSlot and not JustJunk.MarketEngine.HasSourceFor(itemData.itemLink) then
 			return false, "no price source, auction value unknown", source or "no_data"
+		end
+		if valuePerSlot and not JustJunk.MarketEngine.HasLookedFor(itemData.itemLink) then
+			return false, "no auction house scan yet", source or "no_data"
 		end
 		return true, unpricedSale, source or "no_data"
 	end
@@ -2023,6 +2098,14 @@ function JustJunk.ItemEngine.GetEquippedItemLevelForSlot(itemData)
 	local slots = EQUIPMENT_SLOT_MAP[itemData.equipSlot]
 	if not slots then return nil end
 	if type(slots) == "number" then slots = { slots } end
+	-- Titan's Grip: a two-hander can replace either of two worn.
+	if itemData.equipSlot == "INVTYPE_2HWEAPON" then
+		local offHand = GetInventoryItemLink("player", JustJunk.INVENTORY_SLOTS.OFFHAND)
+		if offHand and select(9, C_Item.GetItemInfo(offHand)) == "INVTYPE_2HWEAPON" then
+			slots = { JustJunk.INVENTORY_SLOTS.MAINHAND, JustJunk.INVENTORY_SLOTS.OFFHAND }
+		end
+	end
+	local fillsEmptySlot = itemData.equipSlot == "INVTYPE_FINGER" or itemData.equipSlot == "INVTYPE_TRINKET"
 
 	-- Rings, trinkets and one-hand weapons have two slots: the lower one counts.
 	local lowestLevel = nil
@@ -2036,6 +2119,8 @@ function JustJunk.ItemEngine.GetEquippedItemLevelForSlot(itemData)
 					lowestLevel = level
 				end
 			end
+		elseif fillsEmptySlot then
+			return nil
 		end
 	end
 	
@@ -2175,6 +2260,11 @@ local function DecideBagSlot(bag, slot, slotInfo, options)
 	local alwaysKeep = GetAlwaysKeepReason(itemData, questInfo)
 	if alwaysKeep then
 		return false, "always kept: " .. alwaysKeep, nil, itemData
+	end
+
+	-- A clam or a box sells for its shell; what is in it goes along.
+	if slotInfo.hasLoot and itemData.quality ~= 0 and overrideMode ~= "sell" then
+		return false, "unopened, may hold loot", nil, itemData
 	end
 
 	if options.forLoot then
@@ -2572,7 +2662,20 @@ function JustJunk.ItemEngine.FindLowestValueJunkForRoom()
 end
 
 -- Why FindLowestValueJunkForLoot found nothing to destroy when there was room all along.
-JustJunk.ItemEngine.FREE_SLOT_REASON = "a bag slot that can hold it is already free"
+JustJunk.ItemEngine.FREE_SLOT_REASON = "your bags already have room for it"
+
+-- Whether stacks already in the bags can take `count` more of the item.
+local function FitsInStacks(itemLink, count, maxStack)
+	local itemID = JustJunk.Utils.GetItemIDFromLink(itemLink)
+	local room = 0
+	for bag, slot in JustJunk.Utils.IterateBagSlots() do
+		local info = C_Container.GetContainerItemInfo(bag, slot)
+		if info and info.itemID == itemID and not info.isLocked then
+			room = room + math.max(maxStack - (info.stackCount or maxStack), 0)
+		end
+	end
+	return room >= count
+end
 
 function JustJunk.ItemEngine.FindLowestValueJunkForLoot(itemLink, lootCount, isQuestLoot)
 	if type(itemLink) ~= "string" or type(lootCount) ~= "number" or lootCount < 1 then
@@ -2593,7 +2696,7 @@ function JustJunk.ItemEngine.FindLowestValueJunkForLoot(itemLink, lootCount, isQ
 	end
 	local lootValue = math.max(lootVendorPrice, lootMarketPrice) * lootCount
 
-	if JustJunk.ItemEngine.HasRoomFor(itemLink) then return nil, JustJunk.ItemEngine.FREE_SLOT_REASON end
+	if JustJunk.ItemEngine.HasRoomFor(itemLink) or FitsInStacks(itemLink, lootCount, maxStack) then return nil, JustJunk.ItemEngine.FREE_SLOT_REASON end
 
 	local lowest
 	if isQuestLoot then
@@ -2615,7 +2718,8 @@ function JustJunk.ItemEngine.FindLowestValueJunkForCleanup(maxCutoff)
 
 	for bag, slot in JustJunk.Utils.IterateBagSlots() do
 		local info = C_Container.GetContainerItemInfo(bag, slot)
-		if info then
+		-- A caged pet or a keystone has a link of its own kind and never any item data.
+		if info and (info.hyperlink or "item:"):find("item:", 1, true) then
 			local itemData = CreateItemData(bag, slot, info, true)
 			if not itemData then return nil, nil, "item data is still loading; try again shortly" end
 			local value, knownValue = GetDiscardValue(itemData, preferred)

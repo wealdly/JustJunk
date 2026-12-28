@@ -57,6 +57,8 @@ local REASON_TEXT = {
 	["pre-pull buff"] = "buff item",
 	["best healing item"] = "healing item",
 	["best of its type"] = "best you have",
+	["unopened, may hold loot"] = "open it first",
+	["no auction house scan yet"] = "no AH scan yet",
 	["recovery food"] = "recovery food",
 	["recovery drink"] = "recovery drink",
 	["recovery bandage"] = "bandage",
@@ -240,6 +242,8 @@ function JustJunk.ItemControls.AppendDecisionTooltip(tooltip, bag, slot)
 	if IsSecret(reason) or type(reason) ~= "string" then return end
 	local quality = data and data.quality
 	if shouldSell and (GREY_SALE[reason] or (not IsSecret(quality) and quality == 0)) then return end
+	-- With Merchant Automation off nothing sells, as the bag markers show.
+	if shouldSell and JustJunk.ConfigModule.Get("merchant", "enabled") == false then return end
 	local text, gear = Classify(reason)
 	if gear then
 		if InCombatLockdown and InCombatLockdown() then return end

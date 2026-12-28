@@ -13,23 +13,31 @@
 - The backpack's own "exclude from Sell Junk" setting now works; before, only the other bags' did.
 - Two versions of the same item ("of the Wolf" and "of the Owl") no longer share one auction price.
 
-- Low-level consumables no longer pile up. Once you carry a better food, drink, potion or bandage of the same type, one that needs a level 10 or more below yours is sold unless it makes four times your Consumables auction threshold. The item tooltip shows `sell (outgrown)`.
+- Low-level consumables no longer pile up. Once you carry enough of a better food, drink, potion or bandage of the same type (10, or 3 potions where they stack to 5), one that needs a level 10 or more below yours is sold unless it makes four times your Consumables auction threshold. The item tooltip shows `sell (outgrown)`.
 - Your best food, drink, bandage and potion of each type (health, mana and so on) is always kept, however low its level and however many stacks of it you carry, along with the best one for a later level. The tooltip shows `keep (best you have)`.
 - Buff food counts apart from regular food, and buff food for each stat apart from the others, so you keep your best of each: a low speed or stamina food you keep for its buff is not sold for being lower level than buff food for another stat.
 - The level rule never touches crafting materials, or consumables that any of your characters' recipes use.
 
 - When a price addon or the combat helper breaks after an update, the items JustJunk can no longer judge are kept instead of sold (the tooltip shows `keep (couldn't check)`), and the rest of your bags is still handled. If QuestieDB breaks, items named in your quest log are still kept. `/jj status` now tells a price addon that isn't installed from one whose prices JustJunk can't read.
 - The best food and the best drink you can use are always kept, even with only a few left and however cheap or low level they are, so a sale never leaves you without. Only your own "always sell" mark, or a grey item, goes past that.
+- Conjured food and water no longer make JustJunk sell the food and drink you bought: they vanish, and yours would be gone.
+- WoW Forever: bandages are ranked by the First Aid skill they need, so a big stack of weak ones no longer makes JustJunk sell your good ones. Potions and food much stronger than their level requirement says are not sold as outgrown.
+- Clams, boxes and other unopened items that hold loot are kept until you open them. The tooltip shows `keep (open it first)`.
+- WoW Forever: Lean Bags keeps the rod an enchanter needs for the next runed rod, and Pet Bombling and Lil' Smoky are kept like other pets.
+- Gear "of the Wolf" and the like that Auctionator has never seen in that version is no longer judged by the price of the item's cheapest version while another price addon knows the right one.
+- Consumables and trade goods are no longer sold for having no auction price before your price addon has scanned an auction house on that realm and faction; the tooltip shows `keep (no AH scan yet)`. Green gear your class can't use also stays while no price addon could price it.
+- Retail, when JustGear gives no verdict: bows, guns, crossbows and wands are compared with the weapon you hold, a two-hander with the weaker of two you wield, and a ring or trinket for an empty slot with your average item level. Before, upgrades could be sold.
+- Retail: Leveling Mode no longer sells materials an older expansion's profession skill still needs.
 - Items you marked to always sell now count in the sale summary, and so do sales the server takes a moment to confirm.
 - WoW Forever: new **Lean Bags** setting, on by default, for bags full of small stacks you never use. Turn it off under Selling Rules to keep every material your professions use, as before.
   - Crafting materials are kept only for recipes that still give skill, now or within about 75 points, including through what they are made into (ore for bars, hides for cured hides).
   - Cheap supplies vendors sell (vials, thread, salt, dyes, spices) are not kept. Neither is a material only one or two such recipes use, until you have enough for 5 crafts, counting your bank.
-  - Buff food is kept only when it is your best for its stat. Food and drink 10 or more levels below you is not kept once fewer than 10 are left, unless it is the best you carry.
+  - Buff food is kept only when it is your best for its stat. Food and drink 10 or more levels below you is not kept once fewer than 10 are left, unless it is the best you carry or you have fewer of a better one.
   - Anything it stops keeping still stays when it is worth auctioning, by the number you really carry. It can sell materials for quests you have not accepted yet, or that your other characters need.
 - WoW Forever: gear is now kept for the auction house only when it makes 3s over vendoring it, up from 20c. If you changed that setting yourself, yours stays.
 - Leveling Mode no longer sells materials you still need for what is made from them, such as ore for bars or hides for cured hides, or herbs and ore to mill and prospect on Retail. On WoW Forever it works without opening your profession windows first; on Retail, open each one once more.
 - WoW Forever: a soulbound drop you can still trade to your group is no longer held for the whole two hours when nobody could use it. Once you are not in a group, or no one else's class in it can ever use the item, JustJunk judges it like your other gear, so one that is no upgrade is sold. Cloth, cloaks and jewelry suit every class and stay while you are grouped. Buying an item back may not bring its trade time back.
-- After a sale, your bags are tidied once the sold items have really left them, so no gaps stay behind.
+- After a sale, your bags are tidied once the sold items have really left them, so no gaps stay behind. A merchant visit that sells nothing no longer sorts your bags.
 - A few refused items scattered through your bags no longer end the sale early. JustJunk still stops when a vendor refuses three in a row.
 - Retail: an item with a crafting quality that a quest asks for is now kept.
 - When the game can't tell JustJunk what is in your equipment sets, your quest log or a bag's "exclude from Sell Junk" setting, the items are kept instead of sold.
@@ -42,12 +50,16 @@
 - Make Room's Destroy button still works after you hide the interface and show it again with the question open. Before, clicking it did nothing.
 - `/jj inspect pricing` says so when it can't tell which item you mean, instead of reporting an item without a price.
 - Pull Junk only tries items a free slot can hold. Free slots in a quiver, a profession bag or the reagent bag no longer count for items that can't go in them, and the message now says when your bags are full.
+- Make Room no longer offers to destroy junk for loot that fits on a stack you already carry.
+- `/jj cleanup` works with a caged battle pet or a keystone in your bags.
+- Turning JustJunk off stops a Pull Junk that is running.
 - Closing the bank while junk is being pulled now tells you how many items were pulled.
 
 ### Settings
 
 - Switching, copying or resetting a profile takes effect at once: keep and sell lists, bag coins, the minimap button and debug mode follow the new profile, and a sale in progress stops if the new profile has selling off.
-- Bag coins disappear when JustJunk is turned off.
+- What JustJunk learned from your profession windows is no longer lost when you switch or reset a profile.
+- Bag coins disappear when JustJunk is turned off, and open bags now show at once what a level gained, new gear or a change in another bag means for them. With Merchant Automation off, tooltips no longer say an item will be sold.
 - **Include Warband Bank** can be changed while the Pull Junk button is hidden; it also applies to the minimap button and `/jj bank`.
 - Several option descriptions now say what JustJunk really does, such as when JustGear's verdict on your gear replaces the item-level margin.
 - The auction profit sliders have shorter names, **Keep Above (Silver Each)** and **Keep Above (Silver)**, so the unit is no longer cut off (gold on Retail).

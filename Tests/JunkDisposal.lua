@@ -77,7 +77,7 @@ local function NewEnvironment(forever)
 			if type(link) == "number" then link = "item:" .. link end
 			local item = env.items[link]
 			if item and not item.uncached then
-				return "Item " .. item.id, link, item.quality, 1, item.reqLevel or 1, "", "",
+				return "Item " .. item.id, link, item.quality, item.itemLevel or 1, item.reqLevel or 1, "", "",
 					item.maxStack, item.equipSlot or "", 0, item.vendor, item.classID,
 					item.subClass or 0, item.bindType or 0
 			end
@@ -96,7 +96,11 @@ local function NewEnvironment(forever)
 			assert(caller == "JustJunk")
 			return env.prices[link]
 		end,
-		GetAuctionPriceByItemID = function() end,
+		-- Commodities every scan of an auction house finds.
+		GetAuctionPriceByItemID = function(_, itemID)
+			local isListed = itemID == 2770 or itemID == 10940 or itemID == 2447
+			return isListed and not env.neverScanned and 40 or nil
+		end,
 	} } }
 	env.C_Timer = { NewTimer = function(delay, callback)
 		local timer = { delay = delay, callback = callback }
@@ -2378,6 +2382,7 @@ tests["leveling mode keeps only materials that can still give skill"] = function
 	}
 	e.C_TradeSkillUI = {
 		GetBaseProfessionInfo = function() return { professionID = 197 } end,
+		GetProfessionInfoByRecipeID = function() return { professionID = 197, skillLevel = 50 } end,
 		GetAllRecipeIDs = function() return { 10, 11, 12, 13 } end,
 		GetRecipeInfo = function(id) return recipes[id].info end,
 		GetRecipeSchematic = function(id)
@@ -2403,6 +2408,12 @@ tests["leveling mode keeps only materials that can still give skill"] = function
 	assert(Kept(6), "Cooking not learned yet: fish still kept")
 	e.crafterRank = 75
 	e.Fire("SKILL_LINES_CHANGED")
+	if not e.jj.IS_FOREVER then -- the window tells, which is open while you craft
+		assert(Kept(1), "not known to be grey yet")
+		recipes[10].info.relativeDifficulty = 3
+		e.Fire("TRADE_SKILL_LIST_UPDATE")
+		e.Tick(1)
+	end
 	assert(not Kept(1) and Kept(3), "recipes turn grey as you level")
 end
 
@@ -2637,9 +2648,10 @@ tests["lean bags lets go of food and drink you have outgrown or don't need"] = f
 		{ 22, { Food(9, 5) }, false, false },                                 -- few and outgrown, but the best carried
 		{ 22, { Food(10, 5) }, false, false },                                -- a useful amount
 		{ 22, { Food(2, 5), Food(20, 5, 4542) }, true, true },                -- plenty of the same tier beside it
-		{ 22, { Food(3, 1), Food(5, 5, 4542) }, true, true },                 -- the lower of two leftovers
+		{ 22, { Food(3, 1), Food(5, 5, 4542) }, true, false },                -- the lower of two leftovers
+		{ 22, { Food(6, 1), Food(5, 5, 4542) }, false, false },               -- fewer of the higher than of the lower
 		{ 22, { Food(5, 5, 4542), Food(3, 1) }, false, false },               -- the higher of them
-		{ 26, { Food(20, 5), Food(5, 15, 4542) }, false, true },              -- 5 of a higher one don't outgrow it
+		{ 26, { Food(20, 5), Food(5, 15, 4542) }, false, false },             -- 5 of a higher one don't outgrow it
 		{ 26, { Food(5, 15, 4542), Food(20, 5) }, false, false },             -- nor is it sold for the lower stack
 		{ 22, { Food(2, 5), Food(20, 25, 4542) }, false, false },             -- the higher one can't be used yet
 		{ 22, { Food(9, 5, 1205, "Drink"), Food(18, 1, 159, "Drink") }, false, false }, -- the best water left
@@ -2648,7 +2660,8 @@ tests["lean bags lets go of food and drink you have outgrown or don't need"] = f
 		{ 22, { Food(1, 5, 4592, "Nutritious Food") }, false, false },        -- the only buff food
 		{ 22, { Food(1, 5, 4592, "Nutritious Food"), Food(20, 5, 5525, "Nutritious Food") }, true, false }, -- buff food leftover
 		{ 22, { Food(20, 5, 4592, "Nutritious Food") }, false, false },       -- best for its stat
-		{ 22, { Food(20, 15, 5525, "Nutritious Food"), Food(5, 20, 4457, "Nutritious Food") }, true, false }, -- not the best for it
+		{ 22, { Food(20, 15, 5525, "Nutritious Food"), Food(10, 20, 4457, "Nutritious Food") }, true, false }, -- not the best for it
+		{ 22, { Food(20, 15, 5525, "Nutritious Food"), Food(5, 20, 4457, "Nutritious Food") }, false, false }, -- too few of the best
 		{ 22, { Food(1, 1, 6657, "Savory Deviate Delight") }, false, false }, -- does something else
 		{ 8, { Food(5, 1, 6657, "Own Effect"), Food(5, 5, 13810, "Own Effect") }, false, false }, -- not one of a tier
 		{ 22, { Food(2, 0) }, false, false },                                 -- no level to go by
@@ -2880,7 +2893,7 @@ tests["food and drink recommended before combat are kept"] = function()
 		local e = NewEnvironment(true)
 		e.level = 12
 		PutItemOf(e, 1, 13935, 0, 5, 10, 1, nil, 5)   -- Baked Salmon: Well Fed buff food
-		PutItemOf(e, 2, 4599, 0, 5, 10, 1, nil, 5)    -- recovery food pick
+		PutItemOf(e, 2, 4599, 0, 5, 10, 1, nil, 10)   -- recovery food pick
 		PutItemOf(e, 3, 1179, 0, 5, 10, 1, nil, 5)    -- recovery drink pick
 		PutItemOf(e, 4, 117, 0, 5, 10, 1, nil, 5)     -- other plain food
 		for slot, spell in ipairs({ "Nutritious Food", "Food", "Drink", "Food" }) do
@@ -2928,7 +2941,7 @@ local function Consumables(forever, entries, helper)
 		local options = entry[3] or {}
 		local id = 100 + (options.sameAs or slot)
 		local bagSlot, item = PutItemOf(e, slot, id, options.class or 0, options.subClass or 5,
-			options.vendor or 1, options.quality or 1, options.price, options.count or 1)
+			options.vendor or 1, options.quality or 1, options.price, options.count or 10)
 		bagSlot.bound = options.bound
 		item.reqLevel, item.useSpell = entry[1], entry[2]
 		wellFed[id] = options.wellFed
@@ -3511,7 +3524,7 @@ tests["a stalled loot with free bag space says nothing; a bags-full error still 
 
 	e = Env()
 	e.Fire("UI_ERROR_MESSAGE", 1, e.ERR_INV_FULL)
-	assert(Settle(e) == 1 and MakeRoomMessages(e)[1]:find("already free", 1, true), "a real error explains itself")
+	assert(Settle(e) == 1 and MakeRoomMessages(e)[1]:find("already have room", 1, true), "a real error explains itself")
 
 	-- The error and the handoff it causes arrive in one frame, in either order.
 	e = Env()
@@ -5555,9 +5568,9 @@ tests["decision tooltips drop the update note for a missing value after a recent
 			return tip.lines[1]
 		end
 		assert(Line(1) == SellLine("sell (no AH value, update AH values)"), Line(1))
-		-- Searches change nothing; a reading of the whole market does.
+		-- Prices of two searches are no reading of the market; prices of all five are.
 		SeeReferenceItems(e, 2, 1)
-		assert(Line(1) == SellLine("sell (no AH value, update AH values)"), Line(1))
+		assert(Line(1) == KeepLine("keep (no AH scan yet, update AH values)"), Line(1))
 		SeeReferenceItems(e, 5, 1)
 		assert(Line(1) == SellLine("sell (no AH value)"), Line(1))
 		assert(Line(2) == SellLine("sell (low AH value, update AH values)"), "an old price still asks")
@@ -6184,7 +6197,7 @@ tests["the tooltip note and the merchant line follow BootyBayBroker like any oth
 			tip:SetBagItem(0, slot)
 			return tip.lines[1]
 		end
-		assert(Line(1) == SellLine("sell (no AH value, update AH values)"), Line(1))
+		assert(Line(1) == KeepLine("keep (no AH scan yet, update AH values)"), Line(1))
 		assert(Line(2) == SellLine("sell (low AH value, update AH values)"), Line(2))
 		-- Not ready: nothing sells for want of a value it may still have, and no note.
 		broker.ready = false
@@ -6372,6 +6385,526 @@ tests["equipment set items are always protected, even with an old saved opt-out"
 	e.setItems[1] = 1
 	assert(not e.jj.ItemEngine.ShouldSellBagSlot(0, 1))
 	assert(not e.jj.ItemEngine.FindLowestValueJunkForLoot(e.AddLoot(2, 100), 1))
+end
+
+-- Bags of food, drink, potions and bandages, in slot order:
+-- { item, count, required level, item level, use spell, { subClass, vendor, maxStack } }.
+local function Provisions(level, entries, forever, skills)
+	local e, Decide = LeanCharacter(skills or {}, {}, forever)
+	e.level = level
+	e.settings.keepCraftingMaterials = false -- cloth bandages are First Aid materials too
+	for slot, entry in ipairs(entries) do
+		local options = entry[6] or {}
+		local _, item = PutItemOf(e, slot, entry[1], 0, options.subClass or 5, options.vendor or 5, 1, nil, entry[2])
+		item.reqLevel, item.itemLevel, item.useSpell = entry[3], entry[4], entry[5]
+		item.maxStack = options.maxStack or 20
+	end
+	return e, Decide
+end
+
+-- Which slots sell, with Lean Bags off and then on.
+local function AssertProvisions(name, entries, level, wantSold, forever, skills)
+	for _, lean in ipairs({ false, true }) do
+		local e, Decide = Provisions(level, entries, forever, skills)
+		e.settings.leanBags = lean
+		local sold = {}
+		for slot = 1, #entries do if Decide(slot) then sold[#sold + 1] = slot end end
+		assert(table.concat(sold, ",") == wantSold, name .. (lean and " (lean)" or "") .. ": sold " .. table.concat(sold, ","))
+	end
+end
+
+tests["a few of a better food, drink or potion do not make a stack of the last tier sell"] = function()
+	local POTION = { subClass = 1, maxStack = 5 }
+	for _, forever in ipairs({ true, false }) do
+		AssertProvisions("one drink", { { 1205, 20, 15, 25, "Drink" }, { 1645, 1, 25, 35, "Drink" } }, 26, "", forever)
+		AssertProvisions("nine drinks", { { 1205, 20, 15, 25, "Drink" }, { 1645, 9, 25, 35, "Drink" } }, 26, "", forever)
+		AssertProvisions("ten drinks", { { 1205, 20, 15, 25, "Drink" }, { 1645, 10, 25, 35, "Drink" } }, 26, "1", forever)
+		AssertProvisions("ten of two better drinks", { { 1205, 20, 5, 15, "Drink" }, { 1645, 5, 15, 25, "Drink" },
+			{ 1708, 5, 25, 35, "Drink" } }, 20, "", forever) -- one is for a later level
+		AssertProvisions("two better drinks near your level", { { 1205, 20, 5, 15, "Drink" }, { 1645, 5, 15, 25, "Drink" },
+			{ 1708, 5, 25, 35, "Drink" } }, 25 - 1, "", forever)
+		AssertProvisions("one potion", { { 858, 5, 3, 13, "Healing Potion", POTION },
+			{ 929, 1, 12, 22, "Healing Potion", POTION } }, 22, "", forever)
+		AssertProvisions("three potions", { { 858, 5, 3, 13, "Healing Potion", POTION },
+			{ 929, 3, 12, 22, "Healing Potion", POTION } }, 22, "1", forever)
+	end
+end
+
+tests["a stack is not sold for leftovers that are sold as well"] = function()
+	local e, Decide = Provisions(26, { { 1205, 20, 5, 15, "Drink" }, { 1645, 5, 15, 25, "Drink" }, { 1708, 5, 25, 35, "Drink" } }, true)
+	assert(Decide(1) and not Decide(2) and not Decide(3), "ten better ones, all kept")
+	e.settings.leanBags = true
+	e.now = e.now + 5
+	assert(not Decide(1) and Decide(2) and not Decide(3), "only the leftover goes")
+end
+
+tests["what goes itself lets nothing else go, whatever the slot order"] = function()
+	local POTION = { subClass = 1, maxStack = 5 }
+	local cases = {
+		{ "leftovers", 50, { { 1179, 8, 5, 15, "Drink" }, { 1205, 4, 15, 25, "Drink" }, { 1708, 2, 25, 35, "Drink" },
+			{ 1645, 2, 35, 45, "Drink" } }, true, { [1708] = true } },
+		{ "potions of two stack sizes", 56, { { 287968, 20, 5, 15, "Restore Mana", { subClass = 1 } },
+			{ 3827, 5, 22, 32, "Restore Mana", POTION }, { 13443, 5, 41, 51, "Restore Mana", POTION } }, false, { [3827] = true } },
+	}
+	for _, case in ipairs(cases) do
+		for _, reversed in ipairs({ false, true }) do
+			local entries = {}
+			for i, entry in ipairs(case[3]) do entries[reversed and #case[3] + 1 - i or i] = entry end
+			local e, Decide = Provisions(case[2], entries, true)
+			e.settings.leanBags = case[4]
+			for slot, entry in ipairs(entries) do
+				assert(Decide(slot) == (case[5][entry[1]] or false), case[1] .. ": " .. entry[1])
+			end
+		end
+	end
+end
+
+tests["split stacks count together, and levels that disagree rank nothing"] = function()
+	AssertProvisions("two stacks beside two", { { 1205, 20, 15, 25, "Drink" }, { 1205, 20, 15, 25, "Drink" },
+		{ 290001, 15, 15, 25, "Drink" }, { 290001, 15, 15, 25, "Drink" } }, 30, "3,4", true)
+	AssertProvisions("higher required level, lower item level", { { 1205, 20, 15, 35, "Drink" },
+		{ 1645, 20, 25, 30, "Drink" } }, 30, "", true)
+end
+
+tests["a stronger food of the same required level does not make one outgrown"] = function()
+	local e, Decide = Provisions(26, { { 1205, 20, 15, 20, "Drink" }, { 1645, 20, 15, 25, "Drink" } }, true)
+	e.prices["item:1205"] = 60 -- 54c each: over the usual 50c, far below what an outgrown one needs
+	assert(not Decide(1), "worth auctioning")
+	e.now = e.now + 5
+	e.items["item:1645"].reqLevel = 25
+	assert(Decide(1), "outgrown")
+end
+
+tests["the last of an outgrown drink stays beside fewer of a better one"] = function()
+	AssertProvisions("nine beside one", { { 1205, 9, 15, 25, "Drink" }, { 1645, 1, 25, 35, "Drink" } }, 26, "")
+end
+
+tests["conjured food and water, which vanish, do not make bought supplies sell"] = function()
+	local CONJURED = { vendor = 0 }
+	for _, forever in ipairs({ true, false }) do
+		for _, count in ipairs({ 2, 20 }) do
+			AssertProvisions("water", { { 1205, 20, 15, 25, "Drink" }, { 3772, count, 35, 45, "Drink", CONJURED } }, 37, "", forever)
+		end
+		AssertProvisions("a few bought", { { 1205, 4, 15, 25, "Drink" }, { 3772, 20, 35, 45, "Drink", CONJURED } }, 46, "", forever)
+	end
+end
+
+local FIRST_AID = 129
+tests["bandages are ranked by the First Aid skill they need, not by the size of the stack"] = function()
+	local B = { subClass = 7 }
+	local function Bandage(id, count, itemLevel) return { id, count, 0, itemLevel or 1, "First Aid", B } end
+	local function Check(name, skill, wantSold, ...) AssertProvisions(name, { ... }, 35, wantSold, true, { [FIRST_AID] = skill }) end
+	Check("a few better ones", 160, "", Bandage(1251, 20), Bandage(6451, 5))
+	Check("enough better ones", 160, "1", Bandage(1251, 20), Bandage(6451, 10))
+	Check("more of the worse", 160, "2", Bandage(6451, 10), Bandage(1251, 20))
+	Check("not usable yet", 100, "", Bandage(6450, 5), Bandage(14530, 20, 58))
+	Check("battleground bandage", 225, "", Bandage(14529, 20, 52), { 19066, 20, 45, 55, "First Aid", B })
+	-- Retail has no such list: levels that say nothing leave both.
+	AssertProvisions("no ranks", { Bandage(1251, 20), Bandage(6451, 10) }, 35, "", false)
+end
+
+tests["the only bandages are kept whatever subclass they are filed under"] = function()
+	local _, Decide = Provisions(60, { { 232433, 20, 50, 70, "Erste Hilfe", { subClass = 8 } } }, true, { [FIRST_AID] = 300 })
+	local sell, reason = Decide(1)
+	assert(not sell and reason == "best of its type", tostring(reason))
+end
+
+tests["a strong potion or food with a low level requirement is not outgrown by a weaker one"] = function()
+	local P = { subClass = 1, maxStack = 5 }
+	AssertProvisions("potion", { { 288896, 5, 1, 30, "Healing Potion", P }, { 929, 5, 12, 22, "Healing Potion", P } }, 30, "", true)
+	-- 1710 has the higher item level and heals less.
+	AssertProvisions("close item levels", { { 288896, 5, 1, 30, "Healing Potion", P }, { 1710, 5, 21, 31, "Healing Potion", P } }, 30, "", true)
+	AssertProvisions("food", { { 6807, 20, 0, 35, "Food" }, { 117, 20, 1, 5, "Food" } }, 20, "", true)
+	AssertProvisions("levels that agree", { { 117, 20, 1, 5, "Food" }, { 2287, 20, 5, 15, "Food" } }, 20, "1", true)
+end
+
+tests["food outgrown by a level gained is judged at the new level at once"] = function()
+	local e, Decide = Provisions(24, { { 1205, 20, 5, 15, "Drink" }, { 1645, 20, 25, 35, "Drink" } }, true)
+	assert(not Decide(1))
+	e.level = 25
+	assert(Decide(1), "still judged at the old level")
+end
+
+tests["unopened items that hold loot are kept"] = function()
+	for _, forever in ipairs({ true, false }) do
+		local e = NewEnvironment(forever)
+		local slot = PutItemOf(e, 1, 5523, 7, 11, 15, 1, nil, 1)
+		assert(e.jj.ItemEngine.GetBagSlotDecision(0, 1), "a plain one sells")
+		slot.hasLoot = true
+		local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+		assert(not sell and reason == "unopened, may hold loot", tostring(reason))
+		e.settings.forceSellItems[5523] = true
+		assert(e.jj.ItemEngine.GetBagSlotDecision(0, 1), "your own mark still sells it")
+		e = NewEnvironment(forever)
+		e.Put(0, 1, 1, 10).hasLoot = true
+		assert(e.jj.ItemEngine.GetBagSlotDecision(0, 1), "a grey still sells")
+	end
+end
+
+tests["lean bags keeps the rod for the next runed rod"] = function()
+	for _, case in ipairs({ { 6217, 1, true }, { 6338, 110, true }, { 6338, 300, false } }) do
+		local e, Decide = LeanCharacter({ [333] = case[2] }, { { case[1], 7, 7, 1 } })
+		e.items["item:" .. case[1]].maxStack = 1
+		e.settings.leanBags = true
+		local sell, reason = Decide(1)
+		assert(sell ~= case[3], case[1] .. " at " .. case[2] .. ": " .. tostring(reason))
+	end
+end
+
+tests["companion pets filed as consumables are kept"] = function()
+	for _, id in ipairs({ 11825, 11826 }) do
+		local e = NewEnvironment(true)
+		PutItemOf(e, 1, id, 0, 14, 2500, 1, nil, 1)
+		assert(not e.jj.ItemEngine.GetBagSlotDecision(0, 1), id)
+	end
+end
+
+tests["Auctionator's price for another version of a piece of gear gives way to one for this version"] = function()
+	for _, preferred in ipairs({ "auto", "auctionator" }) do
+		local e = NewEnvironment(true)
+		local link = "item:9770::::::771:"
+		local exact = false
+		local api = e.Auctionator.API.v1
+		api.GetAuctionPriceByItemLink = function() return 1900 end
+		api.GetAuctionPriceByItemID = function() return 1900 end
+		api.GetAuctionAgeByItemLink = function() end
+		api.GetAuctionAgeByItemID = function() return 0 end
+		api.IsAuctionDataExactByItemLink = function(caller) assert(caller == "JustJunk") return exact end
+		e.C_Item.GetItemInfoInstant = function() return 9770, "Weapon", "Staff", "INVTYPE_2HWEAPON", 1, 2, 10 end
+		local price, source
+		for _, days in ipairs({ 10, 0 }) do -- both prices old, then only one
+			AddOribos(e, 84800, days)
+			e.jj.MarketEngine.ClearCache()
+			price, source = e.jj.MarketEngine.GetPrice(link, preferred)
+			assert(price == 84800 and source == "oribos", preferred .. " " .. days .. ": " .. tostring(source))
+		end
+		exact = true
+		e.jj.MarketEngine.ClearCache()
+		price, source = e.jj.MarketEngine.GetPrice(link, preferred)
+		assert(price == 1900 and source == "auctionator", preferred .. " exact: " .. tostring(source))
+		-- With nothing else to ask it is still the price, as fresh as its reading.
+		exact, e.OEMarketInfo = false, nil
+		e.jj.MarketEngine.ClearCache()
+		assert(e.jj.MarketEngine.GetPrice(link, preferred) == 1900)
+		assert(e.jj.MarketEngine.GetValueState(link, preferred) == "fresh", "a new scan would tell no more")
+	end
+end
+
+tests["of prices for any version of a piece of gear, the highest known one counts"] = function()
+	-- { price, days } each; Auctionator and Mastercraft (and the broker, asked by item ID) cover
+	-- any version, OneForAll and Oribos Exchange this one.
+	local cases = {
+		{ "a higher one seen today", { auctionator = { 50000, 0 }, mastercraft = { 200, 6 } }, 50000, "auctionator" },
+		{ "the broker's item figure", { auctionator = { 50000, 0 }, broker = { 200, 3 } }, 50000, "auctionator" },
+		{ "an old lower one of this version", { auctionator = { 50000, 0 }, oneforall = { 200, 10 } }, 50000, "auctionator" },
+		{ "an old higher one of this version", { auctionator = { 200, 0 }, mastercraft = { 200, 1 }, oribos = { 84800, 10 } }, 84800, "oribos" },
+		{ "a fresh one of this version", { auctionator = { 50000, 0 }, oneforall = { 200, 1 } }, 200, "oneforall" },
+		{ "a fresh one asked last", { mastercraft = { 50000, 0 }, oribos = { 200, 1 } }, 200, "oribos" },
+		{ "all old, a lower one last", { auctionator = { 50000, 20 }, oribos = { 200, 10 } }, 50000, "auctionator" },
+	}
+	for _, case in ipairs(cases) do
+		local e = NewEnvironment(true)
+		OnForeverRealm(e)
+		e.C_Item.GetItemInfoInstant = function() return 15223, "Weapon", "Staff", "INVTYPE_2HWEAPON", 1, 2, 10 end
+		local has = case[2]
+		local api = e.Auctionator.API.v1
+		if has.auctionator then
+			api.GetAuctionPriceByItemLink = function() return has.auctionator[1] end
+			api.GetAuctionAgeByItemLink = function() end
+			api.GetAuctionAgeByItemID = function() return has.auctionator[2] end
+			api.IsAuctionDataExactByItemLink = function() return false end
+		else
+			e.Auctionator = nil
+		end
+		if has.mastercraft then
+			e.MastercraftDB = { pricesUnitFixed = true, prices = { ["us-normal-Alliance"] = { items = {
+				[15223] = { p = has.mastercraft[1], t = e.clock - has.mastercraft[2] * DAY } } } } }
+		end
+		if has.oneforall then
+			e.OneForAllDB = { ahScan = { ["?-Alliance"] = { t = e.clock - has.oneforall[2] * DAY, var = { [EAGLE_KEY] = has.oneforall[1] } } } }
+		end
+		if has.oribos then AddOribos(e, has.oribos[1], has.oribos[2]) end
+		if has.broker then AddBroker(e).figures[15223] = { has.broker[1], "scan", has.broker[2] * DAY } end
+		local price, source = e.jj.MarketEngine.GetPrice(EAGLE_LINK)
+		assert(price == case[3] and source == case[4], case[1] .. ": " .. tostring(price) .. " " .. tostring(source))
+	end
+end
+
+tests["a price is only for any version when the item is gear and its link names one"] = function()
+	local function Env()
+		local e = NewEnvironment(true)
+		OnForeverRealm(e)
+		return e
+	end
+	local e = Env() -- a trade good with a bonus ID in its link
+	e.C_Item.GetItemInfoInstant = function() return 15223, "Tradeskill", "Cloth", "", 1, 7, 5 end
+	e.Auctionator.API.v1.GetAuctionPriceByItemLink = function() return 200 end
+	e.Auctionator.API.v1.IsAuctionDataExactByItemLink = function() return false end
+	AddOribos(e, 50000, 10)
+	AssertPrice(e, EAGLE_LINK, 200, "auctionator")
+	e.Auctionator = nil
+	AddBroker(e).figures[15223] = { 200, "scan", DAY }
+	AssertPrice(e, EAGLE_LINK, 200, "bootybaybroker")
+
+	e = Env() -- a weapon with nothing in its link
+	e.C_Item.GetItemInfoInstant = function() return 15223, "Weapon", "Staff", "INVTYPE_2HWEAPON", 1, 2, 10 end
+	e.Auctionator = nil
+	e.MastercraftDB = { pricesUnitFixed = true, prices = { ["us-normal-Alliance"] = { items = {
+		[15223] = { p = 200, t = e.clock - DAY } } } } }
+	AddOribos(e, 50000, 10)
+	AssertPrice(e, "item:15223", 200, "mastercraft")
+end
+
+tests["nothing sells for want of a price while no price addon has read an auction house"] = function()
+	for _, forever in ipairs({ true, false }) do
+		for _, scanned in ipairs({ false, true }) do
+			local e = NewEnvironment(forever)
+			e.neverScanned = not scanned
+			PutItemOf(e, 1, 12363, 7, 16, 500, 2, nil, 20)
+			local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+			assert(sell == scanned, tostring(reason))
+			assert(scanned or reason == "no auction house scan yet", tostring(reason))
+		end
+		local e = NewEnvironment(forever)
+		e.Auctionator.API.v1.GetAuctionPriceByItemID = function(_, id) return id == 2589 and 40 or nil end
+		PutItemOf(e, 1, 12363, 7, 16, 500, 2, nil, 20)
+		assert(not e.jj.ItemEngine.GetBagSlotDecision(0, 1), "one posting is not a scan")
+	end
+end
+
+tests["an unpriced tradeable green nobody could price is kept, white gear is not"] = function()
+	for _, case in ipairs({ { 2, false }, { 1, true } }) do
+		for _, forever in ipairs({ true, false }) do
+			local e = NewEnvironment(forever)
+			e.Auctionator = nil
+			e.UnitClass = function() return "Priest", "PRIEST", 5 end
+			local _, item = PutItemOf(e, 1, 4835, 4, 3, 2100, case[1], nil, 1) -- mail
+			item.equipSlot, item.maxStack = "INVTYPE_SHOULDER", 1
+			local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+			assert(sell == case[2], "quality " .. case[1] .. ": " .. tostring(reason))
+			OnForeverRealm(e)
+			e.C_Item.GetItemInfoInstant = function() return 4835, "Armor", "Mail", "INVTYPE_SHOULDER", 1, 4, 3 end
+			e.OneForAllDB = { ahScan = { ["Other-Alliance"] = {} } }
+			e.jj.MarketEngine.ClearCache()
+			assert(e.jj.ItemEngine.GetBagSlotDecision(0, 1) == case[2], "only another realm was scanned")
+			e.OneForAllDB.ahScan["?-Alliance"] = { t = e.clock - 20 * DAY }
+			e.jj.MarketEngine.ClearCache()
+			assert(e.jj.ItemEngine.GetBagSlotDecision(0, 1), "this one was, long ago")
+		end
+	end
+end
+
+tests["Make Room does not offer to destroy junk for loot that fits a partial stack"] = function()
+	local e = NewEnvironment()
+	e.Put(0, 1, 1, 10)
+	local stack = e.Put(0, 2, 2, 10, 5, 2, 20)
+	local link = e.AddLoot(2, 100, 1)
+	local Find = e.jj.ItemEngine.FindLowestValueJunkForLoot
+	local junk, reason = Find(link, 15)
+	assert(not junk and reason == e.jj.ItemEngine.FREE_SLOT_REASON, tostring(reason))
+	assert(Find(link, 16), "one too many")
+	stack.isLocked = true
+	assert(Find(link, 1), "a locked stack takes nothing")
+	stack.isLocked, stack.stackCount = nil, 20
+	assert(Find(link, 1), "a full stack")
+end
+
+-- A Retail character with no gear scorer; worn is { [slot] = { level, equip slot } }.
+local function RetailWearing(worn, average)
+	local e = NewEnvironment(false)
+	e.equipped = {}
+	e.GetAverageItemLevel = function() return average end
+	local levels = {}
+	for slot, piece in pairs(worn) do
+		local link = "item:" .. (900 + slot)
+		e.equipped[slot], levels[slot] = link, piece[1]
+		e.items[link] = { id = 900 + slot, vendor = 1, quality = 3, maxStack = 1, classID = 2, equipSlot = piece[2] }
+	end
+	e.ItemLocation.CreateFromEquipmentSlot = function(_, slot) return { worn = slot, IsValid = function() return true end } end
+	e.C_Item.GetCurrentItemLevel = function(location)
+		return location.worn and levels[location.worn] or e.items[e.bags[location.bag][location.slot].hyperlink].level
+	end
+	e.C_Item.GetItemInfoInstant = function(link)
+		local item = e.items[link]
+		return item.id, "", "", item.equipSlot, 0, item.classID, item.subClass
+	end
+	return function(level, equipSlot, classID, subClass)
+		local slot, item = PutItemOf(e, 1, 1, classID, subClass, 100, 3, nil, 1)
+		slot.bound, item.level, item.equipSlot, item.maxStack = true, level, equipSlot, 1
+		return e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+	end
+end
+
+tests["retail compares a ranged weapon with the weapon worn"] = function()
+	local Decide = RetailWearing({ [16] = { 50, "INVTYPE_RANGED" } }, 100)
+	for _, equipSlot in ipairs({ "INVTYPE_RANGED", "INVTYPE_RANGEDRIGHT" }) do
+		local sell, reason = Decide(80, equipSlot, 2, 19)
+		assert(not sell, equipSlot .. ": " .. tostring(reason))
+		assert(Decide(40, equipSlot, 2, 19), equipSlot .. " far below")
+	end
+end
+
+tests["retail compares a two-hander with the weaker of two worn"] = function()
+	local Decide = RetailWearing({ [16] = { 100, "INVTYPE_2HWEAPON" }, [17] = { 50, "INVTYPE_2HWEAPON" } }, 100)
+	local sell, reason = Decide(80, "INVTYPE_2HWEAPON", 2, 10)
+	assert(not sell, tostring(reason))
+	Decide = RetailWearing({ [16] = { 100, "INVTYPE_WEAPON" }, [17] = { 50, "INVTYPE_SHIELD" } }, 100)
+	assert(Decide(80, "INVTYPE_2HWEAPON", 2, 10), "an off-hand item is no two-hander")
+end
+
+tests["retail goes by the average item level while a ring or trinket slot is empty"] = function()
+	for equipSlot, slots in pairs({ INVTYPE_FINGER = { 11, 12 }, INVTYPE_TRINKET = { 13, 14 } }) do
+		local Decide = RetailWearing({ [slots[1]] = { 120, equipSlot } }, 100)
+		local sell, reason = Decide(95, equipSlot, 4, 0)
+		assert(not sell, equipSlot .. ": " .. tostring(reason))
+		Decide = RetailWearing({ [slots[1]] = { 120, equipSlot }, [slots[2]] = { 120, equipSlot } }, 100)
+		assert(Decide(95, equipSlot, 4, 0), equipSlot .. " with both worn")
+	end
+end
+
+tests["what profession windows taught is kept through a profile switch"] = function()
+	local e, Switch = ProfileEnvironment()
+	local config = e.jj.ConfigModule
+	for _, key in ipairs({ "craftReagents", "craftProducts", "craftTools" }) do
+		config.Set("merchant", key, { ["Player-1"] = { [164] = { [2318] = true } } })
+	end
+	config.Set("merchant", "sellGreyJunk", false)
+	Switch({})
+	for _, key in ipairs({ "craftReagents", "craftProducts", "craftTools" }) do
+		local all = config.Get("merchant", key)
+		assert(all and all["Player-1"][164][2318], key)
+	end
+	assert(config.Get("merchant", "sellGreyJunk") == true, "a preference follows the profile")
+end
+
+tests["learned materials saved by profile move to the account once"] = function()
+	local e = NewEnvironment()
+	local function Saved(guid, line, set) return { [guid] = { [line] = set } } end
+	e.JustJunkDB = { profiles = {
+		A = { merchant = { craftReagents = Saved("P1", 164, { [1] = 50, [2] = 0 }), craftTools = Saved("P1", 164, { Hammer = true }),
+			craftProducts = Saved("P1", 164, { [1] = "7", [2] = "salvaged", [3] = "9" }) } },
+		B = { merchant = { craftReagents = Saved("P1", 164, { [1] = 70, [2] = true, [3] = 0 }), sellGreyJunk = false,
+			craftProducts = Saved("P1", 164, { [1] = "8", [2] = "9", [3] = "salvaged" }) } },
+		C = { merchant = { craftReagents = Saved("P2", 197, { [4] = 10 }) } },
+		D = {},
+	} }
+	e.LibStub = function(name)
+		if name ~= "AceDB-3.0" then return nil end
+		return { New = function(_, svName, defaults)
+			local saved = e[svName]
+			saved.global = saved.global or {}
+			e.jj.Utils.TableMerge(saved.profiles.D, defaults.profile)
+			return { profile = saved.profiles.D, global = saved.global }
+		end }
+	end
+	LoadRealConfig(e)
+	local reagents = e.jj.ConfigModule.Get("merchant", "craftReagents")
+	assert(reagents.P1[164][1] == 70 and reagents.P1[164][2] == true and reagents.P1[164][3] == 0)
+	local all = e.jj.ConfigModule.Get("merchant", "craftProducts").P1[164]
+	local products = all[1]
+	assert(all[2] == "salvaged" and all[3] == "salvaged", "always needed")
+	assert(products == "7,8" or products == "8,7", "needed for either product: " .. products)
+	assert(reagents.P2[197][4] == 10 and e.jj.ConfigModule.Get("merchant", "craftTools").P1[164].Hammer)
+	assert(e.JustJunkDB.profiles.A.merchant.craftReagents == nil and e.JustJunkDB.profiles.B.merchant.sellGreyJunk == false)
+end
+
+tests["retail leveling mode judges each recipe by its own expansion's skill"] = function()
+	-- 100 in the skill the game reports for Tailoring, 35 in the one recipe 10 belongs to.
+	for _, case in ipairs({ { 35, true }, { 60, false }, { nil, true } }) do
+		for _, difficulty in ipairs({ 1, false }) do
+			local e, Decide = LeanCharacter({ [TAILORING] = 100 }, { { 2589, 7, 11, 5 } }, false)
+			e.jj.ItemEngine.Initialize()
+			e.C_TradeSkillUI = {
+				GetBaseProfessionInfo = function() return { professionID = TAILORING } end,
+				GetProfessionInfoByRecipeID = function() return { professionID = 2540, parentProfessionID = TAILORING, skillLevel = case[1] } end,
+				GetAllRecipeIDs = function() return { 10 } end,
+				GetRecipeInfo = function()
+					return { learned = false, relativeDifficulty = difficulty or nil, maxTrivialLevel = 60 }
+				end,
+				GetRecipeSchematic = function()
+					return { outputItemID = 50, reagentSlotSchematics = { { reagents = { { itemID = 2589 } } } } }
+				end,
+			}
+			e.jj.ConfigModule.Set("merchant", "levelingMaterialsOnly", true)
+			e.Fire("TRADE_SKILL_SHOW")
+			e.Tick(1)
+			local sell, reason = Decide(1)
+			assert(sell == not (case[2] or difficulty == 1), tostring(case[1]) .. ": " .. tostring(reason))
+		end
+	end
+end
+
+tests["cleanup passes over a caged pet, which has no item data"] = function()
+	local e = NewEnvironment()
+	e.Put(0, 1, 1, 1)
+	e.Put(0, 2, 2, 1000, 1, 1, 1, 1000).quest = true
+	e.bags[0][3] = { itemID = 82800, hyperlink = "|cff0070dd|Hbattlepet:39:1:3:158:10:10|h[Pet]|h|r", stackCount = 1, quality = 3 }
+	e.sizes[0] = 3
+	local junk, _, reason = e.jj.ItemEngine.FindLowestValueJunkForCleanup()
+	assert(junk and junk.itemID == 1, tostring(reason))
+end
+
+tests["bags are not sorted at a merchant that bought nothing"] = function()
+	local e = NewEnvironment()
+	local sorts = 0
+	e.C_Container.SortBags = function() sorts = sorts + 1 end
+	e.Put(0, 1, 1, 10, 1, 3)
+	assert(VisitMerchant(e) == "" and sorts == 0, "sorted " .. sorts)
+	e.Put(0, 2, 2, 10)
+	assert(VisitMerchant(e) == "2" and sorts == 1, "sorted " .. sorts .. " after a sale")
+end
+
+tests["bag markers follow what changes in another bag, at a level up or in worn gear"] = function()
+	for _, event in ipairs({ "BAG_UPDATE_DELAYED", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED" }) do
+		local e = NewEnvironment()
+		LoadRealConfig(e)
+		e.Put(0, 1, 1, 10)
+		local bagFrame = AddBagFrame(e)
+		local sell, asked = false, 0
+		e.jj.ItemEngine.ShouldSellBagSlot = function() asked = asked + 1 return sell end
+		e.Load("BagMarkers")
+		e.jj.BagMarkers.Initialize()
+		assert(bagFrame.buttons[1].coin.shown == false)
+		sell, asked = true, 0
+		for _ = 1, 5 do e.Fire(event) end
+		e.Tick(1)
+		assert(bagFrame.buttons[1].coin.shown == true and asked == 1, event .. ", asked " .. asked)
+		bagFrame.IsShown = function() return false end
+		e.Fire(event)
+		e.Tick(1)
+		assert(asked == 1, "a closed bag is not judged")
+	end
+end
+
+tests["the tooltip promises no sale while Merchant Automation is off"] = function()
+	local e, tip = TooltipEnvironment()
+	assert(LineFor(e, tip, true, "manual sell override"))
+	e.jj.ConfigModule.Set("merchant", "enabled", false)
+	tip.justJunkDecisionShown, tip.lines = nil, {}
+	assert(not LineFor(e, tip, true, "manual sell override"))
+	assert(LineFor(e, tip, false, "best of its type"), "a keep is still explained")
+end
+
+tests["/jj status does not promise that all gear is kept without a scorer"] = function()
+	local e = NewEnvironment(true)
+	LoadRealConfig(e)
+	e.SlashCmdList.JUSTJUNK("status")
+	local text = table.concat(e.messages, "\n")
+	assert(text:find("most non-grey gear kept", 1, true), text)
+end
+
+tests["turning JustJunk off stops a bank pull"] = function()
+	local e = NewEnvironment()
+	LoadRealConfig(e)
+	e.jj.ConfigModule.Set(nil, "showBankButton", false)
+	e.sizes[0] = 5
+	local moved = 0
+	local tried = PullFromBank(e, { 11, 12, 13 }, function(_, bag)
+		moved = moved + 1
+		e.jj.ConfigModule.Set(nil, "enabled", false)
+		return bag == 0
+	end)
+	assert(tried == "11", "moved " .. tried)
 end
 
 local passed, failed = 0, {}

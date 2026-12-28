@@ -59,7 +59,12 @@ end
 -- Configuration Management Functions
 ----------------------------------------------------------------------
 
+-- What profession windows taught about each character: facts, so not part of a profile.
+local LEARNED_KEYS = { craftReagents = true, craftProducts = true, craftTools = true }
+
 function JustJunk.ConfigModule.Get(module, key)
+	if module == "merchant" and LEARNED_KEYS[key] then return database and database.global[key] end
+
 	local profile = database and database.profile
 	local value = ReadProfileValue(profile, module, key)
 	if value ~= nil then
@@ -82,7 +87,9 @@ function JustJunk.ConfigModule.Set(module, key, value)
 
 	local oldValue = JustJunk.ConfigModule.Get(module, key)
 	
-	if module then
+	if module == "merchant" and LEARNED_KEYS[key] then
+		database.global[key] = value
+	elseif module then
 		database.profile[module] = database.profile[module] or {}
 		database.profile[module][key] = value
 	else
@@ -168,10 +175,43 @@ local function MigrateMarkerSetting(profile)
 	merchant.showSellMarkers = nil
 end
 
+-- Learned materials and tools were saved per profile (key[guid][skillLine][entry]). Where two
+-- profiles differ, the one that keeps the item longer stays: unknown (true), else the higher skill.
+local function MigrateLearned(saved, profile)
+	local merchant = type(profile) == "table" and profile.merchant
+	if type(merchant) ~= "table" then return end
+	local function Merge(target, source, depth)
+		for key, value in pairs(source) do
+			local old = target[key]
+			if old == nil then
+				target[key] = value
+			elseif depth > 1 and type(old) == "table" and type(value) == "table" then
+				Merge(old, value, depth - 1)
+			elseif value == true or (type(old) == "number" and type(value) == "number" and value > old) then
+				target[key] = value
+			elseif type(old) == "string" and type(value) == "string" and old ~= value and old ~= "salvaged" then
+				-- Lists of product IDs: needed for any of them. "salvaged" says needed whatever comes out.
+				target[key] = value == "salvaged" and value or old .. "," .. value
+			end
+		end
+	end
+	for key in pairs(LEARNED_KEYS) do
+		if type(merchant[key]) == "table" then
+			saved.global = type(saved.global) == "table" and saved.global or {}
+			saved.global[key] = type(saved.global[key]) == "table" and saved.global[key] or {}
+			Merge(saved.global[key], merchant[key], 3)
+		end
+		merchant[key] = nil
+	end
+end
+
 local function MigrateSavedVariables(saved)
 	if type(saved) ~= "table" then return end
 	if type(saved.profiles) == "table" then
-		for _, profile in pairs(saved.profiles) do MigrateMarkerSetting(profile) end
+		for _, profile in pairs(saved.profiles) do
+			MigrateMarkerSetting(profile)
+			MigrateLearned(saved, profile)
+		end
 	else
 		MigrateMarkerSetting(saved)
 	end
@@ -206,7 +246,8 @@ function JustJunk.ConfigModule.Initialize()
 		end
 	else
 		if not JustJunkDB then JustJunkDB = {} end
-		database = { profile = JustJunkDB, global = {} }
+		JustJunkDB.merchant = JustJunkDB.merchant or {}
+		database = { profile = JustJunkDB, global = JustJunkDB.merchant }
 		JustJunk.Utils.TableMerge(database.profile, defaults.profile)
 		JustJunk.db = database
 	end
@@ -263,7 +304,7 @@ local function ShowStatus()
 
 	if JustJunk.IS_FOREVER then
 		local available = JustJunk.ItemEngine and JustJunk.ItemEngine.GetGearScoring()
-		print("  Gear scoring: " .. (available and "class/role stats" or "unavailable: needs JustGear (non-grey gear kept)"))
+		print("  Gear scoring: " .. (available and "class/role stats" or "unavailable: needs JustGear (most non-grey gear kept)"))
 	elseif rawget(_G, "PawnIsInitialized") then
 		local on = JustJunk.ConfigModule.Get("merchant", "usePawnUpgradeCheck") == true
 		print("  Pawn: detected (sell non-upgrades " .. OnOff(on) .. ")")

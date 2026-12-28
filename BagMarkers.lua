@@ -154,6 +154,20 @@ function JustJunk.BagMarkers.UpdateAll()
     ForEachContainer(JustJunk.BagMarkers.UpdateContainer)
 end
 
+-- A bag repaints itself only for its own changes, while a verdict can hang on another bag, your
+-- level or what you wear. One repaint of the open bags once these settle.
+local REPAINT_DELAY = 0.2
+local REPAINT_EVENTS = { BAG_UPDATE_DELAYED = true, PLAYER_LEVEL_UP = true, PLAYER_EQUIPMENT_CHANGED = true }
+
+local function RepaintOpenBags()
+    if not markersEnabled then return end
+    ForEachContainer(function(containerFrame)
+        if not containerFrame.IsShown or containerFrame:IsShown() then
+            JustJunk.BagMarkers.UpdateContainer(containerFrame)
+        end
+    end)
+end
+
 function JustJunk.BagMarkers.HideAll()
     for button, state in pairs(buttonState) do
         ResetButton(button, state)
@@ -265,8 +279,13 @@ function JustJunk.BagMarkers.Initialize()
 
     frame:RegisterEvent("MERCHANT_SHOW")
     frame:RegisterEvent("MERCHANT_CLOSED")
+    for event in pairs(REPAINT_EVENTS) do frame:RegisterEvent(event) end
 
     frame:SetScript("OnEvent", function(_, event)
+        if REPAINT_EVENTS[event] then
+            JustJunk.Utils.ScheduleOnce("jj_marker_repaint", REPAINT_DELAY, RepaintOpenBags)
+            return
+        end
         if event == "MERCHANT_SHOW" then
             merchantOpen = true
         elseif event == "MERCHANT_CLOSED" then

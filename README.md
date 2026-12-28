@@ -12,7 +12,7 @@ JustJunk sells an item only when it can confidently classify it as not worth kee
 - **essential** - Hearthstone, Soul Shards, profession tools, fishing poles, class reagents, keys, bags, items that start a quest, and non-grey items a vendor won't buy. These are never sold or destroyed by any feature, including Make Room and cleanup
 - a collectible or special item - toys, mounts, pets, currency, housing decor, quest items, items an active quest asks you to collect, unknown recipes, equipment-set pieces, manual keeps, soulbound crafting materials, materials your own professions craft with (with Lean Bags, those you are likely to use soon), and (for enchanters still leveling) greens to disenchant
 
-When in doubt, it keeps: if no price addon is there to value an item, or its type can't be classified, it stays in your bags. A consumable or trade good that your price addon has no price for is a different case: the addon looked and found nothing, so it is sold as having no auction value. Grey/Poor items are the one exception - they're treated as junk and sold by default (toggle it off any time).
+When in doubt, it keeps: if no price addon is there to value an item, or its type can't be classified, it stays in your bags. A consumable or trade good that your price addon has no price for is a different case: the addon looked and found nothing, so it is sold as having no auction value. An addon that has not scanned an auction house yet has not looked, so until it has, consumables, trade goods and green gear your class can't use are not sold for want of a price. Grey/Poor items are the one exception - they're treated as junk and sold by default (toggle it off any time).
 
 ## Features
 
@@ -31,7 +31,7 @@ When in doubt, it keeps: if no price addon is there to value an item, or its typ
 - Each category has its own enable toggle, max quality, and "keep if AH profit is above X gold" value
 - Recipes are only sold once you already know them
 - Your best food, drink, bandage and potion of each type (health, mana and so on) is always kept, however low its level and however many stacks of it you carry (Lean Bags lets go of the last few of outgrown food and drink)
-- Consumables you have outgrown (required level 10 or more below yours, with a better one of the same type in your bags) lose their automatic keeps and need four times the usual auction profit to stay. Crafting materials have no level rule
+- Consumables you have outgrown (required level 10 or more below yours, with 10 better ones of the same type in your bags, or 3 potions where they stack to 5) lose their automatic keeps and need four times the usual auction profit to stay. Crafting materials have no level rule
 - Lean Bags (WoW Forever, on by default) sells more of what you are unlikely to use soon: materials no recipe near your skill needs, or too few of them for 5 crafts; cheap supplies vendors sell; buff food that is not your best for its stat; and the last few of food and drink 10 or more levels below you
 - Account-bound (BoA, BoW) items are kept unless they're grey; a warbound-until-equipped piece counts as your own once you equip it
 - Reagents and enchanting materials are evaluated alongside trade goods; soulbound crafting materials are protected

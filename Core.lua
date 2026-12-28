@@ -320,8 +320,10 @@ local function SellItems()
 	else
 		sellingActive = false
 		PrintSaleSummary()
-		-- Quick tidy once the sell pass is done, to compact the emptied slots.
-		JustJunk.SortEngine.SortAfterSale()
+		-- Quick tidy once the sell pass is done, to compact the emptied slots: none without a sale.
+		if JustJunk.ItemEngine.GetSellSessionReport().soldCount > 0 or #JustJunk.ItemEngine.GetSentSales() > 0 then
+			JustJunk.SortEngine.SortAfterSale()
+		end
 		JustJunk.Utils.Debug("Core", "Item selling completed")
 	end
 end

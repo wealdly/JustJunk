@@ -134,6 +134,7 @@ local function AdvancePull()
 
 	if not pullActive then return end
 	if InCombatLockdown() then return FinishPull("combat") end
+	if JustJunk.ConfigModule.Get(nil, "enabled") == false then return FinishPull("turned off") end
 	if CursorHasItem and CursorHasItem() then ClearCursor() end
 
 	-- Wait for the previous move's destination stack to unlock before merging the

@@ -1342,3 +1342,10 @@ for _, itemID in ipairs({
 }) do
 	JustJunk.FOREVER_FOOD[itemID] = true
 end
+
+-- The First Aid skill each bandage needs, which ranks them: their levels do not. Those that work only
+-- in one battleground are left out.
+JustJunk.FOREVER_BANDAGES = {
+	[1251]=1, [2581]=20, [3530]=50, [3531]=75, [6450]=100, [6451]=125, [8544]=150, [8545]=175, [14529]=200,
+	[14530]=225, [23684]=225, [232433]=300,
+}
