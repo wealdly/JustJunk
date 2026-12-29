@@ -258,12 +258,21 @@ local function UpdateValuesAdvice()
 	return "Update AH values for better decisions."
 end
 
--- Once-only sale summary, shared by the sell-loop completion and merchant close.
+-- What this visit's automatic repair cost, until the summary has said it. The game's "You
+-- gained" line has it taken off, so unsaid it seems to contradict the sale total.
+local repairCostText = nil
+
+-- Once-only sale summary, shared by the sell-loop completion and merchant close. A repair is
+-- added to it, or said by itself when nothing was sold.
 local function PrintSaleSummary()
-	if saleSummaryPrinted then return end
-	local report = JustJunk.ItemEngine.GetSellSessionReport()
-	if report and report.soldCount and report.soldCount > 0 then
-		JustJunk.Utils.Print("Sold " .. report.soldCount .. " item(s) for " .. JustJunk.Utils.FormatMoney(report.totalValue or 0))
+	local repair = repairCostText
+	repairCostText = nil
+	local report = not saleSummaryPrinted and JustJunk.ItemEngine.GetSellSessionReport()
+	if not (report and report.soldCount and report.soldCount > 0) then
+		if repair then JustJunk.Utils.Print("Repaired for " .. repair) end
+	else
+		JustJunk.Utils.Print("Sold " .. report.soldCount .. " item(s) for " .. JustJunk.Utils.FormatMoney(report.totalValue or 0)
+			.. (repair and ", repaired for " .. repair or ""))
 		if (report.staleValueCount or 0) > 0 then
 			JustJunk.Utils.Print(report.staleValueCount .. " item(s) had missing or old AH values. " .. UpdateValuesAdvice())
 		end
@@ -306,7 +315,7 @@ local function HandleAutoRepair()
 		JustJunk.Utils.Print("Repair request failed: " .. tostring(err))
 		return
 	end
-	JustJunk.Utils.Debug("Core", "Requested repair for " .. JustJunk.Utils.FormatMoney(cost) .. (useGuild and " (guild)" or ""))
+	repairCostText = JustJunk.Utils.FormatMoney(cost) .. (useGuild and " (guild bank)" or "")
 end
 
 local function SellItems()
@@ -386,6 +395,7 @@ local function OnMerchantShow()
 		-- avoids an error per item.
 		if C_MerchantFrame and C_MerchantFrame.IsSellAllJunkEnabled and not C_MerchantFrame.IsSellAllJunkEnabled() then
 			JustJunk.Utils.Debug("Core", "Vendor does not buy items")
+			PrintSaleSummary()
 			return
 		end
 
@@ -683,6 +693,7 @@ local function UnregisterEvents()
 		-- MERCHANT_CLOSED, which clears these, is not heard while disabled.
 		sellingActive = false
 		merchantSalePaused = false
+		repairCostText = nil
 		CancelPendingLootReplacement()
 		CancelCleanup()
 		JustJunk.Utils.Debug("Core", "Events unregistered")

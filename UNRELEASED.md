@@ -29,6 +29,7 @@
 - Retail, when JustGear gives no verdict: bows, guns, crossbows and wands are compared with the weapon you hold, a two-hander with the weaker of two you wield, and a ring or trinket for an empty slot with your average item level. Before, upgrades could be sold.
 - Retail: Leveling Mode no longer sells materials an older expansion's profession skill still needs.
 - Items you marked to always sell now count in the sale summary, and so do sales the server takes a moment to confirm.
+- The sale summary now also says what an automatic repair cost, and when the guild bank paid: `Sold 25 item(s) for 85s 82c, repaired for 20s 51c`. The game's own "You gained" line has your repair taken off, so it can be lower than JustJunk's sale total.
 - WoW Forever: new **Lean Bags** setting, on by default, for bags full of small stacks you never use. Turn it off under Selling Rules to keep every material your professions use, as before.
   - Crafting materials are kept only for recipes that still give skill, now or within about 75 points, including through what they are made into (ore for bars, hides for cured hides).
   - Cheap supplies vendors sell (vials, thread, salt, dyes, spices) are not kept. Neither is a material only one or two such recipes use, until you have enough for 5 crafts, counting your bank. Both stay while your bags hold everything for a recipe that still gives skill, so the spices for the meat you carry are not sold.

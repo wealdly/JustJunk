@@ -1254,8 +1254,16 @@ tests["repair funding handles unlimited guild allowances, balances and failures"
 			cost = 0
 		end
 		e.Fire("MERCHANT_SHOW")
-		if case.noRepair then assert(#calls == 0)
-		else assert(#calls == (case.attempts or 1) and calls[#calls] == case.expected) end
+		e.Fire("MERCHANT_CLOSED")
+		local said = {}
+		for _, message in ipairs(e.messages) do
+			if message:find("Repaired", 1, true) then said[#said + 1] = message:match("|r (.*)") end
+		end
+		if case.noRepair then assert(#calls == 0 and #said == 0)
+		else
+			assert(#calls == (case.attempts or 1) and calls[#calls] == case.expected)
+			assert(#said == 1 and said[1] == (case.expected and "Repaired for 1s 0c (guild bank)" or "Repaired for 1s 0c"), said[1])
+		end
 	end
 end
 
@@ -4709,6 +4717,88 @@ tests["sales answered just before the merchant closes or a buyback are in the su
 		local text = table.concat(e.messages, "\n")
 		assert(text:find("Sold 3 item(s)", 1, true), ending .. ": " .. text)
 	end
+end
+
+tests["an automatic repair is said once, on the sale line when something sold"] = function()
+	local function Said(e)
+		local lines = {}
+		for _, message in ipairs(e.messages) do
+			local text = message:match("|r (.*)")
+			if text and (text:find("^Sold") or text:find("epaired")) then lines[#lines + 1] = text end
+		end
+		return table.concat(lines, "\n")
+	end
+	local function Repairing(cost)
+		local e = NewEnvironment()
+		local owed = cost
+		e.CanMerchantRepair = function() return true end
+		e.GetRepairAllCost = function() return owed, owed > 0 end
+		e.GetMoney = function() return 10000 end
+		e.RepairAllItems = function() owed = 0 end
+		e.MerchantFrame = { IsShown = function() return true end }
+		return e
+	end
+
+	local e = Repairing(2051)
+	for slot = 1, 3 do e.Put(0, slot, slot, 10) end
+	VisitMerchant(e)
+	assert(Said(e):find("^Sold 3 item%(s%) for [^\n]+, repaired for 20s 51c$"), Said(e))
+	local first = Said(e)
+	VisitMerchant(e)
+	assert(Said(e) == first, "nothing sold or repaired the next time: " .. Said(e))
+
+	e = Repairing(0)
+	for slot = 1, 3 do e.Put(0, slot, slot, 10) end
+	VisitMerchant(e)
+	assert(Said(e):find("^Sold 3") and not Said(e):find("epaired"), Said(e))
+
+	e = Repairing(2051)
+	VisitMerchant(e)
+	assert(Said(e) == "Repaired for 20s 51c", "nothing to sell: " .. Said(e))
+
+	e = Repairing(2051)
+	e.C_MerchantFrame = { IsSellAllJunkEnabled = function() return false end }
+	e.Fire("MERCHANT_SHOW")
+	e.Tick(1)
+	assert(Said(e) == "Repaired for 20s 51c", "a vendor that buys nothing: " .. Said(e))
+	e.Fire("MERCHANT_CLOSED")
+	assert(Said(e) == "Repaired for 20s 51c", "once: " .. Said(e))
+
+	-- A buyback pauses selling; gear damaged since is repaired by the next event all the same.
+	e = Repairing(2051)
+	e.Fire("MERCHANT_SHOW")
+	e.BuybackItem(1)
+	assert(Said(e) == "Repaired for 20s 51c", "before the pause: " .. Said(e))
+	e.GetRepairAllCost = function() return 100, true end
+	e.Fire("MERCHANT_SHOW")
+	e.Fire("MERCHANT_CLOSED")
+	assert(Said(e) == "Repaired for 20s 51c\nRepaired for 1s 0c", "while paused: " .. Said(e))
+
+	-- One made after the sale line is said on closing.
+	e = Repairing(2051)
+	for slot = 1, 3 do e.Put(0, slot, slot, 10) end
+	e.C_Container.UseContainerItem = function(bag, slot) e.bags[bag][slot] = nil end
+	e.Fire("MERCHANT_SHOW")
+	for _ = 1, 30 do e.Tick(1) end
+	e.BuybackItem(1)
+	e.GetRepairAllCost = function() return 100, true end
+	e.Fire("MERCHANT_SHOW")
+	e.Fire("MERCHANT_CLOSED")
+	assert(Said(e):find("repaired for 20s 51c\nRepaired for 1s 0c$"), "after the sale line: " .. Said(e))
+
+	-- Turned off before it was said: not blamed on a later visit.
+	e = Repairing(2051)
+	e.Fire("MERCHANT_SHOW")
+	local get, isEnabled = e.jj.ConfigModule.Get, false
+	e.jj.ConfigModule.Get = function(module, key)
+		if module == nil and key == "enabled" then return isEnabled end
+		return get(module, key)
+	end
+	e.jj.SetupEvents()
+	isEnabled = true
+	e.jj.SetupEvents()
+	e.Fire("MERCHANT_CLOSED")
+	assert(Said(e) == "", "stale: " .. Said(e))
 end
 
 tests["items marked to sell still sell when equipment sets can't be read"] = function()
