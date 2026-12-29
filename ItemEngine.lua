@@ -2167,8 +2167,9 @@ local SLOT_DECISION_PROFILES = {
 		checkProtectedBag = true,
 		greyFastPath = true,
 	},
-	markerIgnoringLock = {
-		checkProtectedBag = true,
+	-- For a sort that moves items by the answer: it must not change with the bag or the lock,
+	-- or the sort never ends. A protected bag's items are judged as if they were elsewhere.
+	anywhere = {
 		greyFastPath = true,
 		ignoreLock = true,
 	},
@@ -2588,9 +2589,9 @@ function JustJunk.ItemEngine.SetMaterialProfessionKept(skillLine, keep)
 	JustJunk.ConfigModule.Set("merchant", "skipMaterials", updated)
 end
 
--- ignoreLock: also judge an item that is locked because it is being moved, instead of keeping it.
-function JustJunk.ItemEngine.ShouldSellBagSlot(bag, slot, ignoreLock)
-	local profile = ignoreLock and SLOT_DECISION_PROFILES.markerIgnoringLock or SLOT_DECISION_PROFILES.marker
+-- anywhere: judge the item itself, whether it is locked by a move or in a bag that is never sold from.
+function JustJunk.ItemEngine.ShouldSellBagSlot(bag, slot, anywhere)
+	local profile = anywhere and SLOT_DECISION_PROFILES.anywhere or SLOT_DECISION_PROFILES.marker
 	local shouldSell = EvaluateBagSlotDecision(bag, slot, nil, profile)
 	return shouldSell == true
 end

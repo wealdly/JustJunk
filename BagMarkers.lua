@@ -185,7 +185,8 @@ local function IsBaganatorJunk(bag, slot, itemID)
     local info = C_Container.GetContainerItemInfo(bag, slot)
     -- Baganator can ask from its own copy of the bags, which may lag behind them.
     if not info or (itemID and info.itemID ~= itemID) then return false end
-    -- Its sort asks while items it moved are still locked, and must get the same answer then.
+    -- Its sort asks again after each move, while the item may be locked or in a bag that is never
+    -- sold from, and only ends when the answer stays the same.
     return JustJunk.ItemEngine.ShouldSellBagSlot(bag, slot, true)
 end
 

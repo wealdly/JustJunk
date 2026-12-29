@@ -7186,6 +7186,14 @@ tests["an item being moved keeps its answer for Baganator, whose sort asks meanw
 	assert(not e.jj.ItemEngine.ShouldSellBagSlot(0, 1), "the game's bags and the bank still skip locked items")
 end
 
+tests["an item keeps its answer for Baganator in a bag excluded from selling, where its sort may put it"] = function()
+	local e, bag = BaganatorEnvironment()
+	e.keptBags[0] = true
+	assert(bag.Ask(0, 1) == true and bag.Ask(0, 2) == false)
+	assert(not e.jj.ItemEngine.ShouldSellBagSlot(0, 1), "the game's bags show that it stays")
+	assert(VisitMerchant(e) == "", "and it is not sold")
+end
+
 tests["the tooltip promises no sale while Merchant Automation is off"] = function()
 	local e, tip = TooltipEnvironment()
 	assert(LineFor(e, tip, true, "manual sell override"))
