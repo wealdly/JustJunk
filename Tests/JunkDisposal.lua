@@ -6914,6 +6914,188 @@ tests["bag markers follow what changes in another bag, at a level up or in worn 
 	end
 end
 
+-- Baganator's junk plugin calls as its API/Main.lua makes them: a new plugin is selected by itself
+-- while the saved choice is not registered, and an active plugin's answers stay until a refresh.
+local function AddBaganator(e, saved)
+	local bag = { plugins = {}, active = saved, refreshes = 0 }
+	e.Baganator = { API = {
+		RegisterJunkPlugin = function(label, id, callback)
+			assert(type(label) == "string" and type(callback) == "function")
+			bag.plugins[id] = callback
+			if bag.plugins[bag.active] == nil then bag.active = id end
+		end,
+		IsJunkPluginActive = function(id) return bag.active == id end,
+		RequestItemButtonsRefresh = function() bag.refreshes = bag.refreshes + 1 end,
+	} }
+	bag.Ask = function(bagID, slot)
+		local info = e.bags[bagID] and e.bags[bagID][slot] or {}
+		return bag.plugins.justjunk(bagID, slot, info.itemID, info.hyperlink)
+	end
+	return bag
+end
+
+local function BaganatorEnvironment(saved)
+	local e = NewEnvironment()
+	LoadRealConfig(e)
+	e.Put(0, 1, 1, 10)
+	e.Put(0, 2, 2, 10, 1, 3)
+	local bag = AddBaganator(e, saved or "justjunk")
+	e.Load("BagMarkers")
+	e.jj.BagMarkers.Initialize()
+	e.Fire("PLAYER_LOGIN")
+	e.Tick(0)
+	return e, bag
+end
+
+tests["Baganator is told what JustJunk sells"] = function()
+	local e, bag = BaganatorEnvironment()
+	assert(bag.Ask(0, 1) == true and bag.Ask(0, 2) == false, "not JustJunk's own answers")
+	assert(bag.Ask(0, 3) == false, "an empty slot is not junk")
+	assert(bag.plugins.justjunk(0, 1, 2, "item:2") == false, "the slot holds another item than was asked about")
+	e.bags[5] = { e.bags[0][1] }
+	assert(bag.Ask(5, 1) == false, "a bank slot is not judged")
+	e.bags[-1] = { e.bags[0][1] }
+	assert(bag.Ask(-1, 1) == false, "nor is the bank itself")
+	assert(bag.plugins.justjunk(nil, nil) == false)
+end
+
+tests["Baganator marks nothing while Bag Markers or Merchant Automation is off"] = function()
+	for _, case in ipairs({ { "merchant", "sellMarkerStyle", "off", "coinDim" }, { "merchant", "enabled", false, true },
+		{ nil, "enabled", false, true } }) do
+		local e, bag = BaganatorEnvironment()
+		assert(bag.Ask(0, 1) == true)
+		e.jj.ConfigModule.Set(case[1], case[2], case[3])
+		assert(bag.Ask(0, 1) == false, case[2])
+		e.Tick(1)
+		assert(bag.refreshes == 1, case[2] .. " off, refreshes " .. bag.refreshes)
+		bag.Ask(0, 1)
+		e.jj.ConfigModule.Set(case[1], case[2], case[4])
+		assert(bag.Ask(0, 1) == true, case[2])
+		e.Tick(1)
+		assert(bag.refreshes == 2, case[2] .. " on, refreshes " .. bag.refreshes)
+	end
+end
+
+tests["Baganator's junk choice is not taken over from an addon that registers at login"] = function()
+	local e = NewEnvironment()
+	LoadRealConfig(e)
+	local bag = AddBaganator(e, "other")
+	e.Load("BagMarkers")
+	e.jj.BagMarkers.Initialize()
+	local late = e.CreateFrame("Frame") -- made later, so its login handler runs after JustJunk's
+	late:RegisterEvent("PLAYER_LOGIN")
+	late:SetScript("OnEvent", function() e.Baganator.API.RegisterJunkPlugin("Other", "other", function() return false end) end)
+	e.Fire("PLAYER_LOGIN")
+	e.Tick(0)
+	assert(bag.plugins.justjunk and bag.active == "other", "selected " .. bag.active)
+end
+
+tests["bag markers work without Baganator, or with one that has no junk plugins"] = function()
+	for _, baganator in ipairs({ false, "text", {}, { API = {} }, { API = { RegisterJunkPlugin = true } },
+		{ API = { RegisterJunkPlugin = function() error("changed") end } } }) do
+		local e = NewEnvironment()
+		LoadRealConfig(e)
+		e.Baganator = baganator or nil
+		e.Put(0, 1, 1, 10)
+		local bagFrame = AddBagFrame(e)
+		e.Load("BagMarkers")
+		e.jj.BagMarkers.Initialize()
+		e.Fire("PLAYER_LOGIN")
+		e.Tick(0)
+		e.Fire("BAG_UPDATE_DELAYED")
+		e.Tick(1)
+		assert(bagFrame.buttons[1].coin.shown == true)
+	end
+end
+
+tests["Baganator redraws once after a burst that can change what is sold"] = function()
+	for _, event in ipairs({ "BAG_UPDATE_DELAYED", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED",
+		"EQUIPMENT_SETS_CHANGED", "SKILL_LINES_CHANGED", "BAG_SLOT_FLAGS_UPDATED" }) do
+		local e, bag = BaganatorEnvironment()
+		e.Fire(event)
+		e.Tick(1)
+		assert(bag.refreshes == 0, event .. ": nothing was asked yet, so nothing is out of date")
+		bag.Ask(0, 1)
+		for _ = 1, 5 do e.Fire(event) end
+		assert(bag.refreshes == 0)
+		e.Tick(1)
+		assert(bag.refreshes == 1, event .. ", refreshes " .. bag.refreshes)
+		-- Closed bags: the refresh asked for is still waiting there.
+		e.Fire(event)
+		e.Tick(1)
+		assert(bag.refreshes == 1, event .. ", again while closed")
+		bag.Ask(0, 1)
+		e.Fire(event)
+		e.Tick(1)
+		assert(bag.refreshes == 2, event .. ", after a new answer")
+	end
+	-- What gear scores, prices and quests change arrives through UpdateAll.
+	local e, bag = BaganatorEnvironment()
+	bag.Ask(0, 1)
+	for _ = 1, 3 do e.jj.BagMarkers.UpdateAll() end
+	e.Tick(1)
+	assert(bag.refreshes == 1, "refreshes " .. bag.refreshes)
+	-- A merchant changes no answer.
+	bag.Ask(0, 1)
+	e.Fire("MERCHANT_SHOW")
+	e.Fire("MERCHANT_CLOSED")
+	e.Tick(1)
+	assert(bag.refreshes == 1, "refreshed for a merchant")
+end
+
+tests["Baganator answers follow the bags before the bag update ends"] = function()
+	local e, bag = BaganatorEnvironment()
+	assert(bag.Ask(0, 1) == true)
+	e.Put(0, 1, 3, 10, 1, 3)
+	assert(bag.Ask(0, 1) == false, "answered for the item that was there before")
+	e.Put(0, 1, 1, 10)
+	e.jj.ConfigModule.Set("merchant", "forceKeepItems", { [1] = true })
+	assert(bag.Ask(0, 1) == false, "answered from the old setting")
+end
+
+tests["Baganator is not redrawn while another junk source is picked"] = function()
+	local e, bag = BaganatorEnvironment()
+	bag.Ask(0, 1)
+	bag.active = "other"
+	e.Fire("BAG_UPDATE_DELAYED")
+	e.Tick(1)
+	assert(bag.refreshes == 0)
+end
+
+tests["Baganator asks again once after a keep-above slider moved"] = function()
+	for _, key in ipairs({ "tradeGoodItemKeepAbove", "gearKeepAbove", "goldPerHour" }) do
+		local e, bag = BaganatorEnvironment()
+		bag.Ask(0, 1)
+		for value = 1, 5 do e.jj.ConfigModule.Set("merchant", key, 7000 + value) end
+		e.Tick(1)
+		assert(bag.refreshes == 1, key .. ", refreshes " .. bag.refreshes)
+	end
+end
+
+tests["JustJunk is no junk source for Baganator until its marks are on"] = function()
+	for _, case in ipairs({ { "merchant", "sellMarkerStyle", "off", "coin" }, { "merchant", "enabled", false, true },
+		{ nil, "enabled", false, true } }) do
+		local e = NewEnvironment()
+		LoadRealConfig(e)
+		e.jj.ConfigModule.Set(case[1], case[2], case[3])
+		local bag = AddBaganator(e, "poor_quality")
+		e.Load("BagMarkers")
+		e.jj.BagMarkers.Initialize()
+		e.Fire("PLAYER_LOGIN")
+		e.Tick(0)
+		assert(not bag.plugins.justjunk and bag.active == "poor_quality", case[2] .. ": grey items would lose their coin")
+		e.jj.ConfigModule.Set(case[1], case[2], case[4])
+		assert(bag.plugins.justjunk, case[2] .. ": not offered once the marks are on")
+	end
+end
+
+tests["an item being moved keeps its answer for Baganator, whose sort asks meanwhile"] = function()
+	local e, bag = BaganatorEnvironment()
+	e.bags[0][1].isLocked, e.bags[0][2].isLocked = true, true
+	assert(bag.Ask(0, 1) == true and bag.Ask(0, 2) == false)
+	assert(not e.jj.ItemEngine.ShouldSellBagSlot(0, 1), "the game's bags and the bank still skip locked items")
+end
+
 tests["the tooltip promises no sale while Merchant Automation is off"] = function()
 	local e, tip = TooltipEnvironment()
 	assert(LineFor(e, tip, true, "manual sell override"))

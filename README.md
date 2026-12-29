@@ -57,6 +57,7 @@ When in doubt, it keeps: if no price addon is there to value an item, or its typ
 - Marks sell candidates directly on bag buttons before you ever open a merchant
 - Coin, Coin + Glow, and Coin + Dim display styles, or off
 - Shown while Merchant Automation is on
+- Also shown in Baganator's bags as its junk coin, once JustJunk is picked under Junk detection in Baganator's settings (Baganator picks it by itself the first time if it was on Poor quality)
 - Refreshes in step with Blizzard's own bag updates, so markers stay in sync with low overhead
 - Preserves and restores each button's original icon border to coexist with item-overlay addons
 

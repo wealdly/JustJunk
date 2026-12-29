@@ -351,6 +351,34 @@ Read: `Quest.Get(questID, field)` for `objectives`, `requiredSourceItems` and `s
 `Item.Get(itemID, "itemDrops")`. When any of it fails or the contract is refused, the item names in
 the game's own quest log still protect quest items.
 
+## Consumed: Baganator's junk plugins
+
+[BagMarkers.lua](../BagMarkers.lua) marks the game's own bags itself. For Baganator it registers the
+junk plugin `justjunk`, and Baganator draws its own junk coin (the glow and dim styles do not apply
+there; its option to grey out junk is the nearest thing). Read in Baganator's code, not seen in game:
+
+- `RegisterJunkPlugin(label, id, callback)`: `callback(bagID, slotID, itemID, itemLink)` answers from
+  `ItemEngine.ShouldSellBagSlot(bag, slot, true)`. `false` outside carried bags and while Bag Markers,
+  Merchant Automation or JustJunk is off. `true` for the lock argument: Baganator's sort asks
+  while items it moved are still locked, and a changed answer would move them again.
+- Baganator selects a newly registered plugin by itself (`AutoSet` in its `API/Main.lua`) whenever the
+  saved choice is not a registered plugin. That is so for a choice that registers later (some do at
+  `PLAYER_LOGIN`), hence the registration one frame after `PLAYER_LOGIN`. It is also so for its default,
+  "poor quality", and for the choice of an addon since removed: then Baganator does switch to JustJunk,
+  and its API has no way to register without that. A player who chose "poor quality" on purpose is
+  switched once too, and a later choice sticks. JustJunk registers only once its marks are on, so that
+  a switch never leaves grey items without a coin at that moment.
+- An addon can wrap `RegisterJunkPlugin` and mark items of its own list before JustJunk is asked, so
+  a coin there is not always JustJunk's verdict.
+- An answer is kept until `RequestItemButtonsRefresh`, and `nil` counts as `false`. One refresh is
+  requested 0.2 seconds after the last bag, level, gear, equipment set, skill or bag flag event, setting
+  change or `BagMarkers.UpdateAll`, only while `IsJunkPluginActive("justjunk")` and only if
+  Baganator asked since the last request: otherwise that refresh is still waiting for its bags to open. A refund or
+  group trade window that runs out fires no such event; the mark follows at the next one.
+- Baganator's sort puts junk at the opposite end of the bags.
+- Answers are not cached. 100 full slots take about 1.2 ms of Lua in the offline test environment, where
+  game calls are stubs and cost next to nothing; a pass makes one trade-timer tooltip lookup per item.
+
 ## Consumed: bank frames of a replacement bag addon
 
 [BankEngine.lua](../BankEngine.lua) anchors the Pull Junk button to Baganator's bank window, found by

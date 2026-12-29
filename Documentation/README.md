@@ -14,6 +14,7 @@ order live in [JustJunk.toc](../JustJunk.toc); defaults live in
 | Gear scoring read from JustGear, scoring events, Pawn on Retail | [API.md](API.md#consumed-gear-scoring) |
 | Functions JustLoot calls (Make Room handoff, loot priority) | [API.md](API.md#exposed-loot-handoff-read-by-justloot) |
 | Prices JustGear reads | [API.md](API.md#exposed-prices-read-by-justgear) |
+| Sell marks in Baganator, and how it picks a junk source | [API.md](API.md#consumed-baganators-junk-plugins) |
 | QuestieDB, combat helper item lists, replacement bank frames | [API.md](API.md#consumed-questiedb) |
 | Auction price sources, their order, price age and scan recency | [API.md](API.md#consumed-auction-prices-and-their-age) |
 | Offline tests | [DEV_TOOLING.md](DEV_TOOLING.md#tests) |

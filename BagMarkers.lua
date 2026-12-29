@@ -149,15 +149,76 @@ function JustJunk.BagMarkers.UpdateContainer(containerFrame)
     ForEachContainerButton(containerFrame, JustJunk.BagMarkers.UpdateButton)
 end
 
-function JustJunk.BagMarkers.UpdateAll()
-    RefreshMarkerSettings()
-    ForEachContainer(JustJunk.BagMarkers.UpdateContainer)
-end
-
 -- A bag repaints itself only for its own changes, while a verdict can hang on another bag, your
 -- level or what you wear. One repaint of the open bags once these settle.
 local REPAINT_DELAY = 0.2
 local REPAINT_EVENTS = { BAG_UPDATE_DELAYED = true, PLAYER_LEVEL_UP = true, PLAYER_EQUIPMENT_CHANGED = true }
+
+----------------------------------------------------------------------
+-- Baganator: its bags show JustJunk's verdicts through its junk plugins
+----------------------------------------------------------------------
+
+local PLUGIN_ID = "justjunk"
+-- The game's bags judge every item anew when they open; Baganator keeps an answer until it is
+-- told to ask again, so these count too.
+local BAGANATOR_EVENTS = { EQUIPMENT_SETS_CHANGED = true, SKILL_LINES_CHANGED = true, BAG_SLOT_FLAGS_UPDATED = true }
+
+local pluginRegistered = false
+local canRegister = false
+-- Whether Baganator asked since it was last told to ask again. If not, that refresh is still
+-- waiting for its bags to open and will bring the current answers.
+local askedSinceRefresh = false
+
+local function BaganatorAPI()
+    local baganator = rawget(_G, "Baganator")
+    local api = type(baganator) == "table" and baganator.API
+    return type(api) == "table" and api or nil
+end
+
+-- Not cached: Baganator can redraw before the event that would clear a cache.
+local function IsBaganatorJunk(bag, slot, itemID)
+    askedSinceRefresh = true
+    if not markersEnabled or type(bag) ~= "number" or type(slot) ~= "number" then return false end
+    -- Carried bags only: the bank is never sold from.
+    if bag < JustJunk.BAG_CONSTANTS.BACKPACK or bag > JustJunk.BAG_CONSTANTS.MAX_BAGS then return false end
+
+    local info = C_Container.GetContainerItemInfo(bag, slot)
+    -- Baganator can ask from its own copy of the bags, which may lag behind them.
+    if not info or (itemID and info.itemID ~= itemID) then return false end
+    -- Its sort asks while items it moved are still locked, and must get the same answer then.
+    return JustJunk.ItemEngine.ShouldSellBagSlot(bag, slot, true)
+end
+
+local function RefreshBaganator()
+    local api = BaganatorAPI()
+    if not askedSinceRefresh or not api then return end
+    local ok, isActive = pcall(api.IsJunkPluginActive, PLUGIN_ID)
+    if ok and isActive and pcall(api.RequestItemButtonsRefresh) then askedSinceRefresh = false end
+end
+
+local function QueueBaganatorRefresh()
+    if pluginRegistered then
+        JustJunk.Utils.ScheduleOnce("jj_baganator_refresh", REPAINT_DELAY, RefreshBaganator)
+    end
+end
+
+-- Not while the marks are off: Baganator may pick a new plugin by itself (see PLAYER_LOGIN
+-- below), and one that marks nothing would take the coins off grey items.
+local function RegisterWithBaganator()
+    if pluginRegistered or not canRegister or not markersEnabled then return end
+    local api = BaganatorAPI()
+    if not api or type(api.RegisterJunkPlugin) ~= "function" then return end
+    pluginRegistered = pcall(api.RegisterJunkPlugin, "JustJunk", PLUGIN_ID, IsBaganatorJunk)
+    if not pluginRegistered then return end
+    for event in pairs(BAGANATOR_EVENTS) do frame:RegisterEvent(event) end
+end
+
+function JustJunk.BagMarkers.UpdateAll()
+    RefreshMarkerSettings()
+    ForEachContainer(JustJunk.BagMarkers.UpdateContainer)
+    RegisterWithBaganator()
+    QueueBaganatorRefresh()
+end
 
 local function RepaintOpenBags()
     if not markersEnabled then return end
@@ -267,23 +328,44 @@ function JustJunk.BagMarkers.Initialize()
     }
     JustJunk.ConfigModule.RegisterSettingListener(function(module, key)
         if module ~= "merchant" and not (module == nil and key == "enabled") then return end
-        if SKIP_MARKER_REFRESH[key] then return end
+        if SKIP_MARKER_REFRESH[key] then
+            -- Baganator has no next bag opening that judges anew; its refresh waits for the drag to end.
+            QueueBaganatorRefresh()
+            return
+        end
 
         RefreshMarkerSettings()
         if markersEnabled then
             JustJunk.BagMarkers.UpdateAll()
         else
             JustJunk.BagMarkers.HideAll()
+            QueueBaganatorRefresh()
         end
     end)
 
     frame:RegisterEvent("MERCHANT_SHOW")
     frame:RegisterEvent("MERCHANT_CLOSED")
     for event in pairs(REPAINT_EVENTS) do frame:RegisterEvent(event) end
+    frame:RegisterEvent("PLAYER_LOGIN")
 
     frame:SetScript("OnEvent", function(_, event)
         if REPAINT_EVENTS[event] then
             JustJunk.Utils.ScheduleOnce("jj_marker_repaint", REPAINT_DELAY, RepaintOpenBags)
+            QueueBaganatorRefresh()
+            return
+        end
+        if BAGANATOR_EVENTS[event] then
+            QueueBaganatorRefresh()
+            return
+        end
+        if event == "PLAYER_LOGIN" then
+            -- Baganator picks a new plugin by itself while the player's saved choice is not
+            -- registered (its API/Main.lua, AutoSet). Addons register theirs up to this event,
+            -- so waiting for the next frame leaves that choice alone.
+            JustJunk.Utils.ScheduleOnce("jj_baganator_register", 0, function()
+                canRegister = true
+                RegisterWithBaganator()
+            end)
             return
         end
         if event == "MERCHANT_SHOW" then
@@ -291,7 +373,9 @@ function JustJunk.BagMarkers.Initialize()
         elseif event == "MERCHANT_CLOSED" then
             merchantOpen = false
         end
-        JustJunk.BagMarkers.UpdateAll()
+        -- Not UpdateAll: a merchant changes no verdict, so Baganator need not ask again.
+        RefreshMarkerSettings()
+        ForEachContainer(JustJunk.BagMarkers.UpdateContainer)
     end)
 
     JustJunk.BagMarkers.UpdateAll()

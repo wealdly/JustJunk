@@ -2167,6 +2167,11 @@ local SLOT_DECISION_PROFILES = {
 		checkProtectedBag = true,
 		greyFastPath = true,
 	},
+	markerIgnoringLock = {
+		checkProtectedBag = true,
+		greyFastPath = true,
+		ignoreLock = true,
+	},
 	session = {},  -- protected bags are skipped before a slot is evaluated
 	loot = {
 		checkProtectedBag = true,
@@ -2245,7 +2250,7 @@ local function DecideBagSlot(bag, slot, slotInfo, options)
 		return false, "empty slot", nil, nil
 	end
 
-	if slotInfo.isLocked then
+	if slotInfo.isLocked and not options.ignoreLock then
 		return false, "locked slot", nil, nil
 	end
 
@@ -2583,8 +2588,10 @@ function JustJunk.ItemEngine.SetMaterialProfessionKept(skillLine, keep)
 	JustJunk.ConfigModule.Set("merchant", "skipMaterials", updated)
 end
 
-function JustJunk.ItemEngine.ShouldSellBagSlot(bag, slot)
-	local shouldSell = EvaluateBagSlotDecision(bag, slot, nil, SLOT_DECISION_PROFILES.marker)
+-- ignoreLock: also judge an item that is locked because it is being moved, instead of keeping it.
+function JustJunk.ItemEngine.ShouldSellBagSlot(bag, slot, ignoreLock)
+	local profile = ignoreLock and SLOT_DECISION_PROFILES.markerIgnoringLock or SLOT_DECISION_PROFILES.marker
+	local shouldSell = EvaluateBagSlotDecision(bag, slot, nil, profile)
 	return shouldSell == true
 end
 

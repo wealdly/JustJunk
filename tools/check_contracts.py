@@ -68,6 +68,8 @@ ROWS = [
     ("SlashCmdList.JUSTFIX", "JustFix", "Core.lua", r"NAME = "),
     ("JustFixDB.fixes", "JustFix", "Core.lua", r"db = JustFixDB\s+db\.fixes = "),
     ("sharedScan", "JustFix", "Fixes/*.lua", r'KEY = "NAME"'),
+    ("Baganator.API.RegisterJunkPlugin Baganator.API.IsJunkPluginActive Baganator.API.RequestItemButtonsRefresh",
+     "Baganator", "API/Main.lua", r"function NAME\("),
     ("Baganator_SingleViewBankViewFrame Baganator_CategoryViewBankViewFrame", "Baganator",
      "ViewManagement/*.lua", r'"NAME" \.\.'),
     ("JustGear.GearScoring", "JustGear", SCORING, r"NAME = GearScoring\b"),
