@@ -359,8 +359,10 @@ there; its option to grey out junk is the nearest thing). Read in Baganator's co
 
 - `RegisterJunkPlugin(label, id, callback)`: `callback(bagID, slotID, itemID, itemLink)` answers from
   `ItemEngine.ShouldSellBagSlot(bag, slot, true)`. `false` outside carried bags and while Bag Markers,
-  Merchant Automation or JustJunk is off. `true` for the lock argument: Baganator's sort asks
-  while items it moved are still locked, and a changed answer would move them again.
+  Merchant Automation or JustJunk is off. `true` for the `anywhere` argument: Baganator's sort
+  asks again after each move, with no limit, until nothing is left to move. An answer that changed while
+  the item is locked, or in a bag excluded from Sell Junk, would move it back and forth for as long as
+  the bags are open. So a junk item in an excluded bag has a coin there, though it is not sold.
 - Baganator selects a newly registered plugin by itself (`AutoSet` in its `API/Main.lua`) whenever the
   saved choice is not a registered plugin. That is so for a choice that registers later (some do at
   `PLAYER_LOGIN`), hence the registration one frame after `PLAYER_LOGIN`. It is also so for its default,
