@@ -35,6 +35,7 @@ When in doubt, it keeps: if no price addon is there to value an item, or its typ
 - Lean Bags (WoW Forever, on by default) sells more of what you are unlikely to use soon: materials no recipe near your skill needs, or too few of them for 5 crafts; cheap supplies vendors sell (both stay while your bags hold everything for a recipe that still gives skill); buff food that is not your best for its stat; and the last few of food and drink 10 or more levels below you
 - Account-bound (BoA, BoW) items are kept unless they're grey; a warbound-until-equipped piece counts as your own once you equip it
 - Reagents and enchanting materials are evaluated alongside trade goods; soulbound crafting materials are protected
+- Hunters on WoW Forever keep one stack of food their pet eats, unless the food and materials they keep anyway would feed it. Rogues there keep vials, and Fadeleaf, while their bags hold everything for a poison or Blinding Powder of their level
 - Drops you can still trade to your group are kept until the trade time runs out. On WoW Forever they are judged like your other gear as soon as you leave the group, or when no one else's class in it can ever use them
 - Collectibles are protected: toys, mounts, companion pets, currency, and housing decor are never sold
 - Session sale summary on completion (items sold and total vendor value)

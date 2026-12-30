@@ -89,6 +89,7 @@ ROWS = [
     ("ContainerFrame.OpenBag", UI, CONTAINER, r'TriggerEvent\("NAME"'),
     ("GetBackpackSellJunkDisabled IsBoundToAccountUntilEquip", UI,
      "Blizzard_APIDocumentationGenerated/*Documentation.lua", r'Name = "NAME",\s+Type = "Function"'),
+    ("CanPetEatItem", UI, "Blizzard_APIDocumentationGenerated/*Documentation.lua", r'Name = "NAME"'),
     ("BankPanel", UI, "Blizzard_UIPanels_Game/Mainline/BankFrame.xml", r'<Frame name="NAME"'),
 ]
 # Enum.<type>: <field>=<value>, the value being the fallback JustJunk uses when the field is gone.

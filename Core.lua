@@ -9,7 +9,7 @@ _G.JustJunk = JustJunk
 -- State Management
 ----------------------------------------------------------------------
 
-local moduleList = {"MarketEngine", "ItemEngine", "BagMarkers", "ItemControls", "BankEngine"}
+local moduleList = {"MarketEngine", "ItemEngine", "ClassSupplies", "BagMarkers", "ItemControls", "BankEngine"}
 local eventFrame = CreateFrame("FRAME")
 local eventsRegistered = false
 local sellingActive = false

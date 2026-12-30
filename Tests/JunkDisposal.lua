@@ -194,6 +194,7 @@ local function NewEnvironment(forever)
 	Load("ForeverReagents")
 	Load("MarketEngine")
 	Load("ItemEngine")
+	Load("ClassSupplies")
 	Load("SortEngine")
 	Load("Core")
 	jj.SetupEvents()
@@ -2665,6 +2666,158 @@ tests["lean bags keeps the ingredients of a recipe near your skill when they are
 	assert(not Decide(1), "loot not picked up yet, or a banked stack, counts itself")
 	e.settings.skipMaterials = { ["Player-1"] = { [COOKING] = true } }
 	assert(Decide(1), "Cooking turned off")
+end
+
+-- A WoW Forever hunter whose pet eats the given kinds of food (nil: never seen). Stacks as for
+-- LeanCharacter; `level` is the item level, 15 unless given.
+local MEAT, FISH, BREAD = 1, 2, 4
+local LIVER, WOLF_MEAT, BEAR_MEAT, RAW_FISH = 723, 2672, 3173, 6291
+local function Hunter(level, diet, stacks, class)
+	local e, Decide = LeanCharacter({}, stacks)
+	LoadRealConfig(e)
+	e.level = level
+	e.settings.keepCraftingMaterials = false
+	e.UnitClass = function() return class or "Hunter", class or "HUNTER", 3 end
+	for slot, stack in ipairs(stacks) do e.items[e.bags[0][slot].hyperlink].itemLevel = stack.level or 15 end
+	e.diet = diet
+	e.UnitExists = function(unit) return unit == "pet" and e.diet ~= nil end
+	e.C_PetInfo = { CanPetEatItem = function(itemID)
+		for _, kind in ipairs(e.diet or {}) do
+			if e.jj.FOREVER_PET_FOOD[itemID] == kind then return true end
+		end
+		return false
+	end }
+	e.jj.ClassSupplies.Initialize()
+	e.Fire("UNIT_PET", "player")
+	e.Tick(1)
+	return e, function(slot)
+		e.now = e.now + 1
+		return Decide(slot)
+	end
+end
+
+local function Stack(itemID, count, level) return { itemID, 7, 8, count, level = level } end
+
+tests["one stack of food the hunter's pet eats is kept"] = function()
+	if not DEFAULT_FOREVER then return end
+	for index, case in ipairs({
+		-- hunter's level, what the pet eats, stacks, whether each sells
+		{ 17, { MEAT }, { Stack(LIVER, 2) }, { false } },
+		{ 17, { FISH }, { Stack(LIVER, 2) }, { true } },
+		{ 17, { MEAT }, { Stack(LIVER, 2), Stack(WOLF_MEAT, 5) }, { true, false } },       -- the bigger stack
+		{ 17, { MEAT }, { Stack(LIVER, 2), Stack(WOLF_MEAT, 5, 5) }, { false, true } },    -- the pet likes the better food more
+		{ 17, { MEAT }, { Stack(WOLF_MEAT, 5), Stack(WOLF_MEAT, 5) }, { false, true } },
+		{ 40, { MEAT }, { Stack(LIVER, 2) }, { true } },                                   -- too low to feed
+		{ 17, { MEAT }, { Stack(LIVER, 2), { 117, 0, 5, 10, 5, useSpell = "Food" } }, { true, false } }, -- enough of your own food
+		{ 17, { MEAT }, { Stack(LIVER, 2), { 117, 0, 5, 9, 5, useSpell = "Food" } }, { false, false } },
+		{ 17, { FISH }, { Stack(RAW_FISH, 2), { 117, 0, 5, 20, 5, useSpell = "Food" } }, { false, false } }, -- not what it eats
+		{ 17, nil, { Stack(LIVER, 2), Stack(RAW_FISH, 2), Stack(BEAR_MEAT, 1) }, { false, false, true } }, -- pet not seen yet: one of each kind
+		{ 9, nil, { Stack(LIVER, 2) }, { true } },                                         -- no pet before level 10
+	}) do
+		local _, Decide = Hunter(case[1], case[2], case[3])
+		for slot, sold in ipairs(case[4]) do
+			local sell, reason = Decide(slot)
+			assert(sell == sold, index .. " slot " .. slot .. ": " .. tostring(reason))
+			if not sold and case[3][slot][2] == 7 then assert(reason == "pet food", index .. ": " .. tostring(reason)) end
+		end
+	end
+	local _, Decide = Hunter(17, { MEAT }, { Stack(LIVER, 2) }, "WARLOCK")
+	assert(Decide(1), "another class's pet")
+end
+
+tests["the pet's diet is remembered while it is away, and follows the next pet"] = function()
+	if not DEFAULT_FOREVER then return end
+	local e, Decide = Hunter(17, { FISH }, { Stack(LIVER, 2), Stack(RAW_FISH, 2) })
+	assert(Decide(1) and not Decide(2))
+	e.diet = nil
+	e.Fire("MERCHANT_SHOW")
+	e.Tick(1)
+	assert(Decide(1) and not Decide(2), "dismissed on mounting")
+	e.diet = {}
+	e.Fire("UNIT_PET", "player")
+	e.Tick(1)
+	assert(Decide(1) and not Decide(2), "a pet that seems to eat nothing: not known yet")
+	e.diet = { MEAT }
+	e.Fire("UNIT_PET", "party1")
+	e.Tick(1)
+	assert(Decide(1), "someone else's pet")
+	e.Fire("UNIT_PET", "player")
+	e.Tick(1)
+	assert(not Decide(1) and Decide(2), "the new pet eats meat")
+	e.C_PetInfo.CanPetEatItem = function() error("changed") end
+	e.Fire("UNIT_PET", "player")
+	e.Tick(1)
+	assert(not Decide(1), "an error keeps what is known")
+end
+
+tests["pet food worth auctioning is not counted on to feed the pet"] = function()
+	if not DEFAULT_FOREVER then return end
+	local listed = Stack(BEAR_MEAT, 20)
+	listed.price = 100000
+	local _, Decide = Hunter(17, { MEAT }, { listed, Stack(LIVER, 2) })
+	assert(not Decide(1) and Decide(2), "one stack stays, and the pet can have that")
+	listed.level = 1
+	_, Decide = Hunter(17, { MEAT }, { listed, Stack(LIVER, 2) })
+	assert(not Decide(1) and not Decide(2), "too low for the pet: kept for the auction house alone")
+end
+
+tests["food in a bag excluded from selling feeds the pet too"] = function()
+	if not DEFAULT_FOREVER then return end
+	local e, Decide = Hunter(17, { MEAT }, { Stack(WOLF_MEAT, 20) })
+	e.bags[1] = { (e.Put(0, 2, LIVER, 10, 15, 1, 20)) }
+	e.bags[0][2], e.sizes[1], e.keptBags[1] = nil, 1, true
+	e.items["item:" .. LIVER].classID, e.items["item:" .. LIVER].subClass, e.items["item:" .. LIVER].itemLevel = 7, 8, 15
+	assert(Decide(1), "the excluded bag's 15 stay anyway")
+	-- The bag must not matter to a sort, or its own moves would change the answer.
+	assert(not e.jj.ItemEngine.ShouldSellBagSlot(0, 1, true))
+	assert(e.jj.ItemEngine.ShouldSellBagSlot(1, 1, true))
+	e.bags[1][1].stackCount = 4
+	assert(not Decide(1), "too few to count on")
+end
+
+tests["a diet read in the same frame changes the answer at once"] = function()
+	if not DEFAULT_FOREVER then return end
+	local e = Hunter(17, nil, { Stack(LIVER, 2), Stack(RAW_FISH, 5) })
+	assert(not e.jj.ItemEngine.ShouldSellBagSlot(0, 1), "not seen yet: one of each kind")
+	e.diet = { MEAT, FISH }
+	e.Fire("UNIT_PET", "player")
+	e.Tick(1)
+	assert(e.jj.ItemEngine.ShouldSellBagSlot(0, 1) and not e.jj.ItemEngine.ShouldSellBagSlot(0, 2))
+end
+
+tests["pet food keeps its answer for a sort that moves it"] = function()
+	if not DEFAULT_FOREVER then return end
+	local e = Hunter(17, { MEAT }, { Stack(WOLF_MEAT, 5), Stack(WOLF_MEAT, 5) })
+	assert(not e.jj.ItemEngine.ShouldSellBagSlot(0, 1, true) and not e.jj.ItemEngine.ShouldSellBagSlot(0, 2, true))
+	assert(e.jj.ItemEngine.ShouldSellBagSlot(0, 2), "the second stack is sold all the same")
+end
+
+tests["a rogue keeps what a poison takes while all of it is there"] = function()
+	if not DEFAULT_FOREVER then return end
+	local EMPTY, LEADED, DUST, FADELEAF = 3371, 3372, 2928, 3818
+	local function Vials(itemID, count) return { itemID, 7, 11, count } end
+	for index, case in ipairs({
+		-- level, class, stacks, whether each sells
+		{ 20, "ROGUE", { Vials(EMPTY, 20), { DUST, 15, 1, 1 } }, { false, false } },
+		{ 19, "ROGUE", { Vials(EMPTY, 20), { DUST, 15, 1, 1 } }, { true, false } },   -- poisons come at 20
+		{ 20, "ROGUE", { Vials(EMPTY, 20) }, { true } },
+		{ 28, "ROGUE", { Vials(LEADED, 20), { DUST, 15, 1, 2 } }, { true, false } },  -- takes 3
+		{ 28, "ROGUE", { Vials(LEADED, 20), { DUST, 15, 1, 3 } }, { false, false } },
+		{ 34, "ROGUE", { { FADELEAF, 7, 9, 1 } }, { false } },                        -- Blinding Powder
+		{ 33, "ROGUE", { { FADELEAF, 7, 9, 1 } }, { true } },
+		{ 60, "MAGE", { Vials(EMPTY, 20), { DUST, 15, 1, 1 }, { FADELEAF, 7, 9, 1 } }, { true, false, true } },
+	}) do
+		for _, lean in ipairs({ false, true }) do
+			local e, Decide = LeanCharacter({}, case[3])
+			e.settings.leanBags, e.settings.keepCraftingMaterials = lean, false
+			e.level = case[1]
+			e.UnitClass = function() return case[2], case[2], 4 end
+			for slot, sold in ipairs(case[4]) do
+				local sell, reason = Decide(slot)
+				assert(sell == sold, index .. " slot " .. slot .. ": " .. tostring(reason))
+			end
+		end
+	end
 end
 
 tests["lean bags values a stack by what is in it"] = function()

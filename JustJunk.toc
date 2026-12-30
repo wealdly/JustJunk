@@ -29,6 +29,7 @@ Config_Core.lua
 # Load engines
 MarketEngine.lua
 ItemEngine.lua
+ClassSupplies.lua
 BagMarkers.lua
 TooltipStyle.lua
 ItemControls.lua

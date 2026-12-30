@@ -194,6 +194,20 @@ function JustJunk.Utils.IterateBagSlots()
 	end
 end
 
+-- Whether the bags hold everything a recipe takes: its reagent and count pairs start at `first`
+-- in `row`. Not the bank, which is no help at a vendor. An unknown count is enough, so nothing
+-- is let go on it, and so is the judged stack itself, which may be loot or in the bank.
+function JustJunk.Utils.HoldsReagents(row, first, itemData)
+	for i = first, #row, 2 do
+		local itemID, amount = row[i], row[i + 1]
+		if itemID ~= itemData.itemID or (itemData.stackCount or 1) < amount then
+			local ok, owned = pcall(C_Item.GetItemCount, itemID)
+			if ok and type(owned) == "number" and owned < amount then return false end
+		end
+	end
+	return true
+end
+
 ----------------------------------------------------------------------
 -- Game State Functions
 ----------------------------------------------------------------------

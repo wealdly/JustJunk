@@ -899,25 +899,14 @@ local function IsLeanMaterial(itemData, recipeCount, fewestUnits, isNeededFurthe
 end
 
 -- The profession name when the bags hold everything for a recipe near your skill that uses
--- this item and still gives skill: selling any of it would stop the craft. Not the bank,
--- which is no help at a vendor. An unknown count is enough, so nothing is let go on it.
+-- this item and still gives skill: selling any of it would stop the craft.
 local function GetCraftableProfession(itemData, sources)
-	local function Holds(itemID, amount)
-		if itemID == itemData.itemID and (itemData.stackCount or 1) >= amount then return true end
-		local ok, owned = pcall(C_Item.GetItemCount, itemID)
-		return not ok or type(owned) ~= "number" or owned >= amount
-	end
-	local function HoldsAll(row)
-		for i = 4, #row, 2 do
-			if not Holds(row[i], row[i + 1]) then return false end
-		end
-		return true
-	end
 	for skillLine, profession in pairs(sources.professions) do
 		-- Rank 0 is a profession not learned yet (GetMaterialSources).
 		if profession.rank > 0 and not sources.skipped[skillLine] then
 			for _, recipe in ipairs(RECIPES_USING[skillLine] and RECIPES_USING[skillLine][itemData.itemID] or {}) do
-				if recipe.yellow <= profession.rank + LEAN_SKILL_REACH and recipe.grey > profession.rank and HoldsAll(recipe.row) then
+				if recipe.yellow <= profession.rank + LEAN_SKILL_REACH and recipe.grey > profession.rank
+					and JustJunk.Utils.HoldsReagents(recipe.row, 4, itemData) then
 					return profession.name
 				end
 			end
@@ -1467,7 +1456,7 @@ end
 
 -- Why the character needs this item, or nil: a crafting material for its recipes,
 -- gear an enchanter keeps to disenchant, a consumable its combat helper would
--- offer, or one made for its class. Shared by selling and Make Room so neither can
+-- offer, or one made for its class or feeding its pet. Shared by selling and Make Room so neither can
 -- drop such items.
 local function GetSkillKeepReason(itemData)
 	local recommended, isBest
@@ -1512,7 +1501,8 @@ local function GetSkillKeepReason(itemData)
 	if enchanting then
 		return DisenchantReason(enchanting)
 	end
-	return nil
+	-- Last: pet food is kept only where nothing but its auction price does.
+	return JustJunk.ClassSupplies.GetKeepReason(itemData)
 end
 
 -- True only when Pawn is present with an active scale and reports the item is not
@@ -2288,6 +2278,7 @@ local function DecideBagSlot(bag, slot, slotInfo, options)
 	if not itemData then
 		return false, "item info unavailable", nil, nil
 	end
+	itemData.anywhere = options.ignoreLock
 
 	local questInfo = C_Container.GetContainerItemQuestInfo
 		and C_Container.GetContainerItemQuestInfo(bag, slot)
@@ -2596,8 +2587,9 @@ function JustJunk.ItemEngine.ShouldSellBagSlot(bag, slot, anywhere)
 	return shouldSell == true
 end
 
-function JustJunk.ItemEngine.GetBagSlotDecision(bag, slot)
-	local shouldSell, reason, source, itemData = EvaluateBagSlotDecision(bag, slot, nil, SLOT_DECISION_PROFILES.marker)
+function JustJunk.ItemEngine.GetBagSlotDecision(bag, slot, anywhere)
+	local profile = anywhere and SLOT_DECISION_PROFILES.anywhere or SLOT_DECISION_PROFILES.marker
+	local shouldSell, reason, source, itemData = EvaluateBagSlotDecision(bag, slot, nil, profile)
 	if not itemData and bag and slot then itemData = JustJunk.Utils.SafeCall(CreateItemData, bag, slot, nil, true) end
 	return shouldSell == true, reason, source, itemData
 end

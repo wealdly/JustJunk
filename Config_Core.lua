@@ -59,8 +59,8 @@ end
 -- Configuration Management Functions
 ----------------------------------------------------------------------
 
--- What profession windows taught about each character: facts, so not part of a profile.
-local LEARNED_KEYS = { craftReagents = true, craftProducts = true, craftTools = true }
+-- What profession windows and its pet taught about each character: facts, so not part of a profile.
+local LEARNED_KEYS = { craftReagents = true, craftProducts = true, craftTools = true, petDiet = true }
 
 function JustJunk.ConfigModule.Get(module, key)
 	if module == "merchant" and LEARNED_KEYS[key] then return database and database.global[key] end
