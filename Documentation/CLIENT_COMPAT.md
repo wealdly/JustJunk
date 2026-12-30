@@ -27,3 +27,18 @@ default thresholds and a short list of client behaviours.
 | `ItemEngine.lua` `CORE_PROFESSIONS` | First Aid (129) keeps cloth before it is learned. Retail removed First Aid (its profession book reads only Cooking, Fishing and Archaeology as secondary), so Retail has Cooking alone. |
 | `ItemEngine.lua` `IsHeldForTrade` | A drop with a group trade timer is held only while someone else in the group may use it, by the proficiency masks. Retail holds it for the whole window, since any character can collect its appearance. The vendor's confirmation is answered with `SellCursorItem()` once the item is on the cursor, as the game's own dialog does; unverified in game. |
 | `MarketEngine.lua` | Oribos Exchange is filler: asked last except for random-bonus gear, its price aged by the item's last listing, its data counted as a recent reading. See [API.md](API.md#consumed-auction-prices-and-their-age). |
+
+## Loot messages (both clients)
+
+`LootAlert.lua` learns what you received from `CHAT_MSG_LOOT`. Checked against both clients' string
+tables and UI source on 2026-12-30; nothing here was seen in game.
+
+- `LOOT_ITEM_SELF` ("You receive loot"), `LOOT_ITEM_BONUS_ROLL_SELF` and their `_MULTIPLE` forms count.
+  `LOOT_ITEM_PUSHED_SELF` ("You receive item") does not: it is taken to be purchases and quest rewards.
+  In Italian and Korean both strings are the same text, so those clients alert for both.
+- The event fires while the loot is being handed out (`SynchronousEvent`), so the handler only matches the
+  text; prices are looked up 0.3 s after the last message.
+- The text can be a secret value (Retail, some fights). It can't be read then, so there is no alert.
+- Bind type alone misses gear that is warbound by its bonuses: `C_Item.IsItemBindToAccountUntilEquip(link)`
+  and `IsItemBindToAccount(link)` are asked too.
+- The alert grows upward from 190 below the top of the screen, because JustGear's gear pop-up hangs from 200.

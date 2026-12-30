@@ -11,6 +11,7 @@ order live in [JustJunk.toc](../JustJunk.toc); defaults live in
 | Player features, configuration and optional integrations | [Project README](../README.md) |
 | Item tooltip line: look, words, when it shows | [TOOLTIP_STYLE.md](TOOLTIP_STYLE.md) |
 | Shared Retail/Forever rules and client differences | [CLIENT_COMPAT.md](CLIENT_COMPAT.md#rules) |
+| Which loot messages the loot alert reads, and where it sits | [CLIENT_COMPAT.md](CLIENT_COMPAT.md#loot-messages-both-clients) |
 | Gear scoring read from JustGear, scoring events, Pawn on Retail | [API.md](API.md#consumed-gear-scoring) |
 | Functions JustLoot calls (Make Room handoff, loot priority) | [API.md](API.md#exposed-loot-handoff-read-by-justloot) |
 | Prices JustGear reads | [API.md](API.md#exposed-prices-read-by-justgear) |
