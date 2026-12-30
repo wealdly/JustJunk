@@ -56,7 +56,7 @@ Sell: `no AH value`, `low AH value`, `too few for a slot`, `already known`, `mar
 
 Keep: `unknown value`, `AH value loading`, `no price source`, `couldn't check` (another addon or JustJunk itself failed), `AH +12 40` with the game's gold and silver coin icons after the numbers (what auctioning gains over vendoring after costs, followed by `each` for consumables and trade goods, which are judged per item; copper is dropped once there is silver, silver from 100 gold up; an icon counts as one character for the 40-character rule; in colour-blind mode the letters g, s, c replace the icons, since the coins differ by colour alone; `worth auctioning` only if the amount is unreadable), `above sell quality`, `<category> selling off`
 (`junk selling off` for greys), `not learned`, `open it first`, `no AH scan yet`, `marked to keep`, `collectible`, `housing`,
-`crafting material`, `<Profession> material`, `<Profession> tool`, `for your class`,
+`crafting material`, `<Profession> material`, `<Profession> tool`, `for your class`, `pet food`, `poison ingredient`,
 `decipherable`, `soulbound consumable`, `buff food`, `buff item`, `healing item`, `recovery food`,
 `recovery drink`, `bandage`, `best you have`, `to disenchant`, `disenchant for skill`, `fishing gear`,
 `class reagent`, `essential item`, `currency`, `for your alts`. Gear keeps with no JustGear line:

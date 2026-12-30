@@ -47,7 +47,7 @@ updates. Add a row when JustJunk starts reading a new name.
 
 ## Forever recipe reagents
 
-`python tools/gen_forever_reagents.py <build>` downloads eight of the client's tables for that build
+`python tools/gen_forever_reagents.py <build>` downloads eleven of the client's tables for that build
 from https://wago.tools and rewrites [ForeverReagents.lua](../ForeverReagents.lua). Run it after a
 WoW Forever content patch; a recipe it misses is still learned when the profession window is opened.
 On 2026-12-23 the list for build 1.60.1.71542 held everything saved from the full profession windows
