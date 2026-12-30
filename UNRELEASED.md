@@ -58,6 +58,9 @@
 - Turning JustJunk off stops a Pull Junk that is running.
 - Closing the bank while junk is being pulled now tells you how many items were pulled.
 
+### Loot alert
+- New: when you loot something with a high auction price, JustJunk shows it on screen for a few seconds with its icon, count and total price, plays a sound, and posts it in your chat with a link. Several at once share one alert. It counts only what you loot yourself, rolls you win included, and only auction prices, not ones known to be more than 7 days old. It is on by default, from 1g on WoW Forever and 1,000g on Retail; change that or turn it off under **General > Loot Alert**.
+
 ### Settings
 
 - Switching, copying or resetting a profile takes effect at once: keep and sell lists, bag coins, the minimap button and debug mode follow the new profile, and a sale in progress stops if the new profile has selling off.

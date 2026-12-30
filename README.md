@@ -69,6 +69,11 @@ When in doubt, it keeps: if no price addon is there to value an item, or its typ
 - No keybindings are needed
 - Browse either list under **Selling Rules > Manual Overrides** and remove an individual item without clearing the rest
 
+### Loot Alert
+- Loot something with a high auction price and it shows on screen for a few seconds with its icon, count and total price, with a sound and a clickable link in your chat
+- Alerts from 1g on WoW Forever and 1,000g on Retail; change it under **General > Loot Alert**, or turn it off there
+- Only for what you loot yourself, rolls you win included, and only by an auction price, not one known to be more than 7 days old. Never for grey or bound items, or items you buy, craft or get from a quest
+
 ### Item Decision Tooltips
 
 - Bag-item tooltips get one line saying whether JustJunk sells the item and, in a few words, why (for example "JustJunk sell (low AH value)"), using the same rules as bag markers

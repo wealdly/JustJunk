@@ -194,6 +194,12 @@ function JustJunk.Utils.IterateBagSlots()
 	end
 end
 
+-- Whether an item of this bind type can be sold on the auction house until it binds.
+function JustJunk.Utils.IsTradeableBind(bindType)
+	return bindType == JustJunk.BIND_TYPE.NONE or bindType == JustJunk.BIND_TYPE.EQUIP
+		or bindType == JustJunk.BIND_TYPE.USE
+end
+
 -- Whether the bags hold everything a recipe takes: its reagent and count pairs start at `first`
 -- in `row`. Not the bank, which is no help at a vendor. An unknown count is enough, so nothing
 -- is let go on it, and so is the judged stack itself, which may be loot or in the bank.

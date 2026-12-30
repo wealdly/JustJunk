@@ -89,6 +89,9 @@ ROWS = [
     ("ContainerFrame.OpenBag", UI, CONTAINER, r'TriggerEvent\("NAME"'),
     ("GetBackpackSellJunkDisabled IsBoundToAccountUntilEquip", UI,
      "Blizzard_APIDocumentationGenerated/*Documentation.lua", r'Name = "NAME",\s+Type = "Function"'),
+    ("LOOT_BORDER_BY_QUALITY", UI, "Blizzard_Colors/Mainline/ColorConstants.lua", r"NAME = "),
+    ("UI_EPICLOOT_TOAST", UI, "Blizzard_SharedXML/Mainline/SoundKitConstants.lua", r"NAME = "),
+    ("DialogBorderDarkTemplate", UI, "**/*.xml", r'name="NAME"'),
     ("CanPetEatItem", UI, "Blizzard_APIDocumentationGenerated/*Documentation.lua", r'Name = "NAME"'),
     ("BankPanel", UI, "Blizzard_UIPanels_Game/Mainline/BankFrame.xml", r'<Frame name="NAME"'),
 ]

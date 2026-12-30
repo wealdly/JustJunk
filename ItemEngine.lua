@@ -2594,15 +2594,9 @@ function JustJunk.ItemEngine.GetBagSlotDecision(bag, slot, anywhere)
 	return shouldSell == true, reason, source, itemData
 end
 
--- Whether an item of this bind type can be sold on the auction house until it binds.
-local function IsTradeableBind(bindType)
-	return bindType == JustJunk.BIND_TYPE.NONE or bindType == JustJunk.BIND_TYPE.EQUIP
-		or bindType == JustJunk.BIND_TYPE.USE
-end
-
 local function GetDiscardValue(itemData, preferred)
 	local marketPrice = 0
-	local tradeable = not itemData.isSoulbound and IsTradeableBind(itemData.bindType)
+	local tradeable = not itemData.isSoulbound and JustJunk.Utils.IsTradeableBind(itemData.bindType)
 	-- Grey AH listings are asking prices, not reliable resale value.
 	if tradeable and itemData.quality ~= 0 then
 		marketPrice = JustJunk.MarketEngine.GetPrice(itemData.itemLink, preferred)
@@ -2629,7 +2623,7 @@ function JustJunk.ItemEngine.GetLootPriority(itemLink, lootCount, isQuestItem, q
 	local quest = isQuestItem or (type(questID) == "number" and questID > 0)
 		or classID == JustJunk.ITEM_CLASS.QUESTITEM or bindType == JustJunk.BIND_TYPE.QUEST
 	local marketPrice = 0
-	if quality and quality ~= 0 and IsTradeableBind(bindType) then
+	if quality and quality ~= 0 and JustJunk.Utils.IsTradeableBind(bindType) then
 		marketPrice = JustJunk.MarketEngine.GetPrice(itemLink, JustJunk.ConfigModule.Get("merchant", "preferredPricingSource"))
 	end
 	return quest and true or false, math.max(vendorPrice or 0, marketPrice) * (lootCount or 1)
@@ -2721,7 +2715,7 @@ function JustJunk.ItemEngine.FindLowestValueJunkForLoot(itemLink, lootCount, isQ
 	end
 
 	local lootMarketPrice = 0
-	if lootQuality ~= 0 and IsTradeableBind(bindType) then
+	if lootQuality ~= 0 and JustJunk.Utils.IsTradeableBind(bindType) then
 		lootMarketPrice = JustJunk.MarketEngine.GetPrice(itemLink, JustJunk.ConfigModule.Get("merchant", "preferredPricingSource"))
 	end
 	local lootValue = math.max(lootVendorPrice, lootMarketPrice) * lootCount

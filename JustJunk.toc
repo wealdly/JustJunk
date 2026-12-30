@@ -33,6 +33,7 @@ ClassSupplies.lua
 BagMarkers.lua
 TooltipStyle.lua
 ItemControls.lua
+LootAlert.lua
 SortEngine.lua
 BankEngine.lua
 Core.lua

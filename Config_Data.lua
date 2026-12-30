@@ -81,6 +81,9 @@ JustJunk.ConfigData.defaults = {
 			showDecisionTooltips = true,
 			-- Bag markers: "off", "coin", "coinGlow" or "coinDim".
 			sellMarkerStyle = "coin",
+			-- Alert on looting something whose auction price, for all of it, is at least this (copper).
+			lootAlert = true,
+			lootAlertMinimum = IS_FOREVER and 10000 or 10000000, -- 1g / 1,000g
 			forceKeepItems = {},
 			forceSellItems = {},
 

@@ -322,6 +322,8 @@ function JustJunk.BagMarkers.Initialize()
         tradeGoodItemKeepAbove = true,
         recipeKeepAbove = true,
         goldPerHour = true,
+        lootAlert = true,
+        lootAlertMinimum = true,
         ahTripMinutes = true,
         ahPostSeconds = true,
         ahSellThroughPercent = true,

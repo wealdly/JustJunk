@@ -2820,6 +2820,188 @@ tests["a rogue keeps what a poison takes while all of it is there"] = function()
 	end
 end
 
+-- The loot alert with the client's own loot strings. `alerts` lists what is on screen after each
+-- showing, `sounds` how many were played; Loot(message) is one "You receive loot" line.
+local function LootAlertEnvironment(forever)
+	local e = NewEnvironment(forever)
+	LoadRealConfig(e)
+	e.LOOT_ITEM_SELF, e.LOOT_ITEM_SELF_MULTIPLE = "You receive loot: %s", "You receive loot: %sx%d"
+	e.LOOT_ITEM_BONUS_ROLL_SELF = "You receive bonus loot: %s"
+	e.LOOT_ITEM_BONUS_ROLL_SELF_MULTIPLE = "You receive bonus loot: %sx%d"
+	e.SOUNDKIT = { UI_EPICLOOT_TOAST = 1 }
+	e.sounds, e.UIParent = 0, {}
+	e.PlaySound = function() e.sounds = e.sounds + 1 end
+	local strings = {}
+	local function Widget()
+		local widget = { shown = true, scripts = {} }
+		return setmetatable(widget, { __index = function(_, name)
+			if name == "SetText" then return function(self, text) self.text = text end end
+			if name == "SetShown" then return function(self, shown) self.shown = shown end end
+			if name == "Show" then return function(self) self.shown = true end end
+			if name == "Hide" then return function(self) self.shown = false end end
+			if name == "IsShown" then return function(self) return self.shown end end
+			if name == "SetScript" then return function(self, event, callback) self.scripts[event] = callback end end
+			if name == "CreateFontString" then
+				return function(self)
+					local fontString = Widget()
+					fontString.parent = self
+					strings[#strings + 1] = fontString
+					return fontString
+				end
+			end
+			if name:find("^Create") then return function(self) local child = Widget() child.parent = self return child end end
+			if name:find("^%u") then return function() end end
+		end })
+	end
+	local plain = e.CreateFrame
+	e.CreateFrame = function(kind, name, parent) return parent and Widget() or plain(kind) end
+	-- The texts on screen, top to bottom.
+	e.Shown = function()
+		local shown = {}
+		for _, fontString in ipairs(strings) do
+			local visible, widget = true, fontString
+			while widget do visible, widget = visible and widget.shown, widget.parent end
+			if visible and fontString.text then shown[#shown + 1] = (fontString.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|H.-|h", ""):gsub("|[hr]", "")) end
+		end
+		return table.concat(shown, " / ")
+	end
+	e.Load("LootAlert")
+	e.jj.LootAlert.Initialize()
+	-- An item with its price for one; returns its link as the chat prints it.
+	e.MakeItem = function(id, price, fields)
+		local link = "|cffffffff|Hitem:" .. id .. "::::|h[Item " .. id .. "]|h|r"
+		local item = { id = id, vendor = 1, quality = 1, maxStack = 20, classID = 7 }
+		for key, value in pairs(fields or {}) do item[key] = value end
+		e.items[link], e.prices[link] = item, price
+		return link
+	end
+	e.Loot = function(...) for _, message in ipairs({ ... }) do e.Fire("CHAT_MSG_LOOT", message) end end
+	e.Settle = function() e.Tick(1) e.Tick(1) end
+	return e
+end
+
+tests["a valuable drop is shown once with its count, price and a chat link"] = function()
+	local e = LootAlertEnvironment(true)
+	local lotus = e.MakeItem(1, 450000)
+	e.Loot("You receive loot: " .. lotus)
+	assert(e.sounds == 0 and e.Shown() == "", "nothing is done while looting")
+	e.Settle()
+	assert(e.Shown() == "Item 1 / x1 - 45g", e.Shown())
+	assert(e.sounds == 1)
+	assert(e.messages[#e.messages]:find(lotus .. " x1 - 45g", 1, true), e.messages[#e.messages])
+end
+
+tests["only what you loot yourself is alerted"] = function()
+	local e = LootAlertEnvironment(true)
+	local lotus = e.MakeItem(1, 450000)
+	for _, message in ipairs({
+		"Someone receives loot: " .. lotus .. ".", "You receive item: " .. lotus, "You create: " .. lotus .. ".",
+		"You won: " .. lotus, "You are refunded: " .. lotus .. ".", "You receive loot: ", "x You receive loot: " .. lotus,
+	}) do
+		e.Loot(message)
+		e.Settle()
+		assert(e.sounds == 0, message)
+	end
+	e.Loot("You receive bonus loot: " .. lotus)
+	e.Settle()
+	assert(e.sounds == 1, "a bonus roll")
+	e.issecretvalue = function() return true end
+	e.Loot("You receive loot: " .. lotus)
+	e.Settle()
+	assert(e.sounds == 1, "a message addons may not read")
+end
+
+tests["the alert's minimum is for the whole stack, by client"] = function()
+	for _, client in ipairs({ { true, 10000 }, { false, 10000000 } }) do
+		local forever, minimum = client[1], client[2]
+		for index, case in ipairs({
+			{ minimum, 1, true }, { minimum - 1, 1, false }, { minimum / 20, 20, true }, { minimum / 20, 19, false },
+		}) do
+			local e = LootAlertEnvironment(forever)
+			e.Loot("You receive loot: " .. e.MakeItem(1, case[1]) .. (case[2] > 1 and "x" .. case[2] or ""))
+			e.Settle()
+			assert((e.sounds == 1) == case[3], tostring(forever) .. " " .. index)
+		end
+	end
+	local e = LootAlertEnvironment(true)
+	e.settings.lootAlertMinimum = 450001
+	e.Loot("You receive loot: " .. e.MakeItem(1, 450000))
+	e.Settle()
+	assert(e.sounds == 0)
+end
+
+tests["no alert for what can't be auctioned or has no recent price"] = function()
+	for index, case in ipairs({
+		{ { quality = 0 } }, { { bindType = 1 } }, { { bindType = 4 } }, { { bindType = 7 } }, { { bindType = 8 } },
+		{ { bindType = 9 } }, { { bindType = 2 }, true }, { { bindType = 3 }, true },
+		{ { vendor = 900000 }, false, 0 },              -- a vendor price is no auction price
+		{ {}, false, nil, 30 }, { {}, true, nil, 7 },   -- days since the price was seen
+	}) do
+		local e = LootAlertEnvironment(true)
+		local price = case[3] ~= 0 and 450000 or nil
+		if case[4] then
+			e.Auctionator.API.v1.GetAuctionAgeByItemLink = function() return case[4] end
+		end
+		e.Loot("You receive loot: " .. e.MakeItem(1, price, case[1]))
+		e.Settle()
+		assert((e.sounds == 1) == (case[2] == true), "case " .. index)
+	end
+	local e = LootAlertEnvironment(false)
+	e.C_Item.IsItemBindToAccountUntilEquip = function() return true end
+	e.Loot("You receive loot: " .. e.MakeItem(1, 45000000, { bindType = 2 }))
+	e.Settle()
+	assert(e.sounds == 0, "warbound by its bonuses, not its bind type")
+end
+
+tests["valuable drops at once share one alert and one sound, dearest first"] = function()
+	local e = LootAlertEnvironment(true)
+	local link = {}
+	for id = 1, 5 do link[id] = e.MakeItem(id, id * 10000 + (id == 2 and 550 or 0)) end
+	e.Loot("You receive loot: " .. link[1], "You receive loot: " .. link[2], "You receive loot: " .. link[1])
+	e.Settle()
+	assert(e.Shown() == "Item 2 / x1 - 2g 5s 50c / Item 1 / x2 - 2g", e.Shown())
+	assert(e.sounds == 1)
+	-- More while it is on screen: added to it, and what does not fit is counted.
+	e.Loot("You receive loot: " .. link[3], "You receive loot: " .. link[4], "You receive loot: " .. link[5])
+	e.Settle()
+	assert(e.Shown() == "Item 5 / x1 - 5g / Item 4 / x1 - 4g / Item 3 / x1 - 3g / and 2 more", e.Shown())
+	assert(e.sounds == 2 and #e.messages == 5, "every one is in the chat")
+end
+
+tests["an item the client has yet to load is alerted once it has"] = function()
+	local e = LootAlertEnvironment(true)
+	local link, Loaded = e.MakeItem(1, 450000, { uncached = true }), nil
+	e.Item = { CreateFromItemLink = function(_, asked)
+		assert(asked == link)
+		return { ContinueOnItemLoad = function(_, callback) Loaded = callback end }
+	end }
+	e.Loot("You receive loot: " .. link)
+	e.Settle()
+	assert(e.sounds == 0 and Loaded)
+	e.items[link].uncached = nil
+	Loaded()
+	e.Settle()
+	assert(e.sounds == 1)
+end
+
+tests["the loot alert follows its setting and JustJunk's own"] = function()
+	local e = LootAlertEnvironment(true)
+	local message = "You receive loot: " .. e.MakeItem(1, 450000)
+	e.settings.lootAlert = false
+	e.Loot(message)
+	e.Settle()
+	e.settings.lootAlert = true
+	e.jj.ConfigModule.Set(nil, "enabled", false)
+	e.Loot(message)
+	e.Settle()
+	assert(e.sounds == 0)
+	e.jj.ConfigModule.Set(nil, "enabled", true)
+	e.settings.enabled = false
+	e.Loot(message)
+	e.Settle()
+	assert(e.sounds == 1, "Merchant Automation has no say")
+end
+
 tests["lean bags values a stack by what is in it"] = function()
 	local e, Decide = LeanCharacter({ [COOKING] = 92 }, { { 2677, 7, 8, 1, price = 400 } })
 	e.settings.leanBags, e.settings.goldPerHour = true, 0
@@ -6566,6 +6748,7 @@ tests["settings panel shows the basics and hides the rest until Show Advanced Se
 		general.main, general.main.args.enabled, general.main.args.merchantEnabled,
 		general.interface, general.interface.args.minimapButton, general.interface.args.sellMarkerStyle,
 		general.interface.args.showDecisionTooltips,
+		general.lootAlert, general.lootAlert.args.lootAlert, general.lootAlert.args.lootAlertMinimum,
 		selling.behavior, selling.behavior.args.sellGreyJunk, selling.behavior.args.replaceJunkWhenFull,
 		selling.behavior.args.cleanupJunk, selling.behavior.args.enableGear,
 		selling.behavior.args.keepCraftingMaterials,

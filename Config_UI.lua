@@ -332,6 +332,21 @@ function JustJunk.ConfigUI.CreateGeneralOptions()
 					}),
 				},
 			},
+			lootAlert = {
+				type = "group",
+				name = "Loot Alert",
+				inline = true,
+				order = 3,
+				args = {
+					lootAlert = Bind("merchant", "lootAlert", {
+						type = "toggle", name = "Alert on Valuable Loot", order = 1,
+						desc = "When you loot something with a high auction value, show it on screen with its price, play a sound and post it in your chat. Never for grey or bound items, or when the auction price is missing or known to be more than " .. JustJunk.MarketEngine.OLD_PRICE_DAYS .. " days old.",
+					}),
+					lootAlertMinimum = GoldRange("lootAlertMinimum", "Alert From (Gold)",
+						"Alert when the auction price of everything you got of the item is at least this much.",
+						2, 100000, JustJunk.IS_FOREVER and 20 or 50000, 1),
+				},
+			},
 		},
 	}
 end
@@ -558,6 +573,7 @@ for _, path in ipairs({
 	"selling.behavior.sellGreyJunk", "selling.behavior.replaceJunkWhenFull", "selling.behavior.cleanupJunk",
 	"selling.behavior.enableGear", "selling.behavior.keepCraftingMaterials",
 	"selling.behavior.leanBags",
+	"general.lootAlert.lootAlert", "general.lootAlert.lootAlertMinimum",
 }) do
 	BASIC[path] = true
 end
