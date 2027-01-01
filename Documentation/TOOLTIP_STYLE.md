@@ -35,11 +35,14 @@ One line: the action, a short reason, then the numbers on the right.
 
 | Hex | Meaning |
 |---|---|
-| `#ff6666` | `Vendor`: JustJunk will sell it |
-| `#ffffff` | any other action, and the higher price |
-| `#9d9d9d` | the reason, the lower price and the slash |
+| `#ffd159` | `Auction`, `Disenchant`, `Open`: the player has to do it |
+| `#ffffff` | `Vendor`, which JustJunk does by itself, and the higher price |
+| `#a1a1a8` | `Keep`, the reason, the lower price, the slash and the `?` |
 
-The word carries the meaning too. Chat keeps its own colours.
+One accent, only where there is something to do: a color per action would have to be learned, and
+green, orange and purple already mean something nearby. `Vendor` was red, which in this game reads as
+"can't use". Yellow prices were tried in a mockup: hard to read beside a gold coin. The yellow and the
+soft gray are also OpenMap Plus's. The word carries the meaning too. Chat keeps its own colours.
 
 ## Prices
 
@@ -132,7 +135,7 @@ junk into your bags.` in white, wrapped.
 
 The whole line in its current form: its place among the game's, JustGear's and Pawn's lines, that
 it stays on one line on a narrow tooltip, and that no Sell Price line is left. The `rescan AH` note and the merchant chat line that counts such sales. Coin icon size in both
-clients and the letters in colour-blind mode. `#ff6666` next to the game's red requirement text.
+clients and the letters in colour-blind mode. `#ffd159` next to JustGear's orange `your call` (`#ffaa00`): if they look alike, the fallback is a white action with `Vendor` and `Keep` gray.
 On Retail, JustJunk's gear rule reads JustGear's verdict while JustGear is the scorer (see
 [API.md](API.md#retail)), so its sale should no longer contradict JustGear's upgrade line; with Pawn
 chosen in JustGear the item-level rule still decides.
