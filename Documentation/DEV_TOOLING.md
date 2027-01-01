@@ -59,7 +59,8 @@ On 2026-12-27 the grey levels in `SkillLineAbility` agreed with what the windows
 at its limit. The skill a recipe needs is not in that table (nearly every row says 1), so Lean Bags goes
 by the skill at which it turns yellow. The bandage list exists because item data cannot rank them: the
 eight from Linen to Heavy Mageweave all have required level 0 and item level 1, and their First Aid skill
-is in `ItemSparse` only, not in the item API. Lean Bags' list of vendor supplies is kept by hand in `ItemEngine.lua`.
+is in `ItemSparse` only, not in the item API. The food list says which food only heals ("plain"), by the
+effects of its spell: some buff food has the same spell name ("Food") as plain food. Lean Bags' list of vendor supplies is kept by hand in `ItemEngine.lua`.
 
 ## Runtime test sync
 
