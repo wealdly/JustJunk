@@ -135,7 +135,7 @@ junk into your bags.` in white, wrapped.
 
 The whole line in its current form: its place among the game's, JustGear's and Pawn's lines, that
 it stays on one line on a narrow tooltip, and that no Sell Price line is left. The `rescan AH` note and the merchant chat line that counts such sales. Coin icon size in both
-clients and the letters in colour-blind mode. `#ffd159` next to JustGear's orange `your call` (`#ffaa00`): if they look alike, the fallback is a white action with `Vendor` and `Keep` gray.
+clients and the letters in colour-blind mode. The yellow, which JustGear uses for `Your call` too.
 On Retail, JustJunk's gear rule reads JustGear's verdict while JustGear is the scorer (see
 [API.md](API.md#retail)), so its sale should no longer contradict JustGear's upgrade line; with Pawn
 chosen in JustGear the item-level rule still decides.
