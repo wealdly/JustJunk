@@ -87,6 +87,10 @@ are a median over days, theirs are of the moment). A preferred source
 - On WoW Forever a link that names a random-bonus variant asks Oribos Exchange third, as on Retail:
   its data has a price per item, item level and bonus name, while Mastercraft's price is the lowest
   of all variants and BootyBayBroker's and OneForAll's can be the item's own.
+- On WoW Forever an item Oribos Exchange marks as sold by vendors (`days` 252, `IsSoldByVendors`) is
+  not asked about at all by the decision: `CheckAuctionValue` sells it as `sold by vendors`, source
+  `"vendors"`, before any price lookup, and the tooltip shows no auction price. `GetPrice` itself still
+  answers, so the loot alert and the value of loot do not use this rule.
 - On WoW Forever an outlier is skipped (`IsOutlier`): a price more than `OUTLIER_FACTOR` (3) times above,
   or less than a third of, both the `market` and the `region` median of Oribos Exchange, when its data
   is fresh and has both, and vendors do not sell the item (that price has no known age). The other sources do not vote: Auctionator, OneForAll and Mastercraft read

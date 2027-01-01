@@ -27,7 +27,7 @@ default thresholds and a short list of client behaviours.
 | `Config_Core.lua`, `ItemEngine.lua` | Forever-specific item checks and gear-scoring events. |
 | `ItemEngine.lua` `CORE_PROFESSIONS` | First Aid (129) keeps cloth before it is learned. Retail removed First Aid (its profession book reads only Cooking, Fishing and Archaeology as secondary), so Retail has Cooking alone. |
 | `ItemEngine.lua` `IsHeldForTrade` | A drop with a group trade timer is held only while someone else in the group may use it, by the proficiency masks. Retail holds it for the whole window, since any character can collect its appearance. The vendor's confirmation is answered with `SellCursorItem()` once the item is on the cursor, as the game's own dialog does; unverified in game. |
-| `MarketEngine.lua` | Oribos Exchange is filler: asked last except for random-bonus gear, its price aged by the item's last listing, its data counted as a recent reading; a scanned price far off both its medians is ignored. See [API.md](API.md#consumed-auction-prices-and-their-age). |
+| `MarketEngine.lua` | Oribos Exchange is filler: asked last except for random-bonus gear, its price aged by the item's last listing, its data counted as a recent reading; a scanned price far off both its medians is ignored; an item it marks as sold by vendors is not kept for its auction price. See [API.md](API.md#consumed-auction-prices-and-their-age). |
 
 ## Loot messages (both clients)
 

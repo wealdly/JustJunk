@@ -50,7 +50,8 @@ on Retail. On `GameTooltip` and `ItemRefTooltip` through `TooltipDataProcessor`,
   is the one `MarketEngine.GetPrice` answers, before costs, times the same count (the game's price
   divided by the item's unit price; the bag slot's count when vendors don't buy it). The game leaves
   its line off some tooltips outside the bags, where the unit price fills in.
-- A price alone is the vendor's: greys, items sold by vendors (Oribos Exchange's `days` 252), no
+- A price alone is the vendor's: greys, items sold by vendors (Oribos Exchange's `days` 252, WoW Forever; Retail still keeps those for auction, so it shows the
+  price), no
   auction price, or a binding line other than Binds when equipped or used. Lines after a
   `NestedBlock` are those of the item a recipe makes and are not read for binding.
 - `- / 5s`: vendors don't buy it. `11s?`: `MarketEngine.IsPriceOld`, the price's own age.
@@ -61,12 +62,17 @@ on Retail. On `GameTooltip` and `ItemRefTooltip` through `TooltipDataProcessor`,
 - It stands in for the game's Sell Price line: a `SellPrice` line pre-call keeps that one off and the
   item post-call adds ours. If ours can't be built, the post-call draws the game's line with the
   game's own `GameTooltip_OnTooltipAddMoney`. A price range (`maxPrice`) is left to the game and gets no numbers from us.
-- It replaces Oribos Exchange's lines: from the first item tooltip on they are switched off with that
-  addon's public `OETooltip(false)`, and back on with the setting and at `PLAYER_LOGOUT`. Lines the
+- With `merchant.hideOtherPriceLines` ("Hide Other Price Lines", on by default) it replaces Oribos
+  Exchange's lines: a tooltip pre-call switches them off, from the first item tooltip on, with that
+  addon's public `OETooltip(false)`, and back on with either setting and at `PLAYER_LOGOUT`. Lines the
   player switched off are left alone, and a call JustJunk did not make (`/oetooltip`) ends the
   replacing for the session. That switch also covers battle pets (Retail), which get no line here.
-- No other addon's price rows are touched. Bag and wardrobe addons may add rows of their own
-  (`Auction at 39s`, `Sell`) to the same tooltip; those have their own switches.
+- The same goes for Caerdon Wardrobe's `Sell` and `Auction at` rows on bag items. It has no function for
+  them, so its own switches (`CaerdonWardrobeConfig.Tooltip.ShowSellReason`, `ShowAuctionValue`) are
+  set off and back; `PLAYER_LOGOUT` comes before saved settings are written. A switch the player turns
+  on again stays on; one they switch off while it is hidden can't be told from ours and comes back.
+  Its rows for the player's own item rules (`ShowItemRule`) stay, as does
+  `ShowPrices`, which is off unless the player asked for it. Not checked in game.
 - Oribos Exchange saves the switch at logout, per character. It loads after JustJunk, so JustJunk's
   handler should run first. If another addon made it load earlier, it would save "off" and stay off
   until `/oetooltip on`. Not checked in game.
