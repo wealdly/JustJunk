@@ -328,11 +328,11 @@ function JustJunk.ConfigUI.CreateGeneralOptions()
 					},
 					showDecisionTooltips = Bind("merchant", "showDecisionTooltips", {
 						type = "toggle", name = "Item Decision Tooltips", order = 6,
-						desc = "Show whether JustJunk sells a bag item, and why. No line means it keeps the item; grey junk gets no line.",
+						desc = "Show what to do with a bag item, and why: Vendor (JustJunk sells it), Auction, Disenchant, Open or Keep.",
 					}),
 					showAuctionValue = Bind("merchant", "showAuctionValue", {
 						type = "toggle", name = "Auction Value in Tooltips", order = 7,
-						desc = "Show the auction price JustJunk uses on item tooltips, in place of Oribos Exchange's price lines. Not for grey or bound items.",
+						desc = "End that line with the vendor price / auction price of the whole stack, on any item, in place of the game's Sell Price and Oribos Exchange's price lines. The higher price is white. A price alone is the vendor's; a dash means vendors don't buy it; a question mark means the auction price is over a week old.",
 					}),
 				},
 			},

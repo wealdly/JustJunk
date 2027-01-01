@@ -65,6 +65,7 @@ read_globals = {
   "ERR_LOOT_NO_SPACE",
   "EventRegistry",
   "GameTooltip",
+  "GameTooltip_OnTooltipAddMoney",
   "GetAverageItemLevel",
   "GetCursorInfo",
   "GetGuildBankMoney",
