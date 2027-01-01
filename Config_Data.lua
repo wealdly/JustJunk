@@ -80,6 +80,7 @@ JustJunk.ConfigData.defaults = {
 			cleanupGreyStacks = false,
 			showDecisionTooltips = true,
 			showAuctionValue = IS_FOREVER,
+			hideOtherPriceLines = true, -- while showAuctionValue is on
 			-- Bag markers: "off", "coin", "coinGlow" or "coinDim".
 			sellMarkerStyle = "coin",
 			-- Alert on looting something whose auction price, for all of it, is at least this (copper).

@@ -85,8 +85,9 @@ When in doubt, it keeps: if no price addon is there to value an item, or its typ
 ### Auction Value in Tooltips
 
 - Ends the same line with the vendor price and the auction price of the whole stack, as "vendor / auction", and hides the game's own Sell Price line. The higher one is white, the other gray. Items outside your bags get the prices alone
-- A single price is the vendor price: the item is bound, grey, sold by vendors or has no auction price. "-" means vendors don't buy it, and "?" that the auction price is more than 7 days old
-- It takes the place of Oribos Exchange's own price lines while it is on. Oribos Exchange keeps supplying prices, and its lines come back when you turn this off. Once you use `/oetooltip on` or `/oetooltip off`, that choice stands until the next login or reload. On Retail, Oribos Exchange's battle pet prices are hidden with its other lines
+- A single price is the vendor price: the item is bound, grey, sold by vendors (WoW Forever) or has no auction price. "-" means vendors don't buy it, and "?" that the auction price is more than 7 days old
+- **Hide Other Price Lines** (on by default) leaves out what other addons say of the same thing while this is on: Oribos Exchange's price lines and, on bag items, Caerdon Wardrobe's Sell and Auction rows. Their own settings are put back when you log out or turn it off. A line you turn on again yourself (`/oetooltip on`, or Caerdon Wardrobe's settings) stays until the next login or reload. To switch one of Caerdon Wardrobe's rows off for good, turn Hide Other Price Lines off first: while it is hidden its box shows unticked, and its own setting comes back at logout. On Retail, Oribos Exchange's battle pet prices are hidden with its other lines
+- WoW Forever: an item Oribos Exchange marks as sold by vendors is never kept for its auction price, since a buyer can get it from a vendor
 - On by default on WoW Forever, off on Retail. Toggle under **General > Interface > Auction Value in Tooltips**
 
 ### Bag-Space Recovery

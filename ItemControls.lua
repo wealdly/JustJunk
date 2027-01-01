@@ -27,6 +27,7 @@ local REASON_TEXT = {
 	-- sell
 	["no AH value, safe to sell"] = "no AH value",
 	["not worth the AH trip"] = "not worth AH",
+	["sold by vendors"] = "not worth AH",
 	["too few to be worth a bag slot"] = "too few",
 	["recipe already known"] = "already known",
 	["manual sell override"] = "marked to sell",
@@ -329,6 +330,37 @@ local function ShowsAuctionValue()
 		and JustJunk.ConfigModule.Get("merchant", "showAuctionValue") == true
 end
 
+-- The wardrobe addon's rows that say the same on bag items, by their switch in its settings. It has
+-- no function for them, so the switch itself is off while the line is on. As with the lines above: back at
+-- logout, before it is saved, and a row the player switches on again stays on.
+local WARDROBE_ROWS = { "ShowAuctionValue", "ShowSellReason" }
+local rowsHidden, rowsChosen = {}, {}
+local function SyncWardrobeRows(replace)
+	local config = rawget(_G, "CaerdonWardrobeConfig")
+	local switches = type(config) == "table" and config.Tooltip
+	if type(switches) ~= "table" then return end
+	for _, key in ipairs(WARDROBE_ROWS) do
+		if rowsHidden[key] and switches[key] ~= false then
+			rowsHidden[key], rowsChosen[key] = nil, true
+		end
+		if replace and switches[key] == true and not rowsChosen[key] then
+			switches[key], rowsHidden[key] = false, true
+		elseif not replace and rowsHidden[key] then
+			switches[key], rowsHidden[key] = true, nil
+		end
+	end
+end
+
+local function SyncOtherLines(replace)
+	SyncOribosLines(replace)
+	SyncWardrobeRows(replace)
+end
+
+-- Before any addon adds its lines to an item tooltip. Returns nothing: true would leave it empty.
+local function BeforeItemTooltip()
+	SyncOtherLines(ShowsAuctionValue() and JustJunk.ConfigModule.Get("merchant", "hideOtherPriceLines") == true)
+end
+
 -- Whether the tooltip's binding line says the item can't be auctioned.
 local function IsBound(data)
 	local binding = Enum.TooltipDataItemBinding
@@ -434,9 +466,7 @@ local function AppendPriceLine(tooltip, data)
 	local sellPrice = sellPriceLines[tooltip]
 	sellPriceLines[tooltip] = nil
 	if not IsItemTooltip(tooltip) then return end
-	local wanted = ShowsAuctionValue()
-	SyncOribosLines(wanted)
-	if not wanted or sellPrice == false then return end
+	if not ShowsAuctionValue() or sellPrice == false then return end
 	local ok, left, right = pcall(PriceLine, tooltip, data, sellPrice)
 	if not ok then
 		JustJunk.Utils.Debug("Tooltip", "Price line failed: " .. tostring(left))
@@ -457,12 +487,13 @@ end
 
 function JustJunk.ItemControls.Initialize()
 	local processor = rawget(_G, "TooltipDataProcessor")
-	if processor and processor.AddTooltipPostCall and processor.AddLinePreCall then
+	if processor and processor.AddTooltipPostCall and processor.AddTooltipPreCall and processor.AddLinePreCall then
+		processor.AddTooltipPreCall(Enum.TooltipDataType.Item, BeforeItemTooltip)
 		processor.AddLinePreCall(Enum.TooltipDataLineType.SellPrice, TakeSellPriceLine)
 		processor.AddTooltipPostCall(Enum.TooltipDataType.Item, AppendPriceLine)
 		local frame = CreateFrame("Frame")
 		frame:RegisterEvent("PLAYER_LOGOUT")
-		frame:SetScript("OnEvent", function() SyncOribosLines(false) end)
+		frame:SetScript("OnEvent", function() SyncOtherLines(false) end)
 	end
 	if GameTooltip and GameTooltip.SetBagItem and type(hooksecurefunc) == "function" then
 		GameTooltip:HookScript("OnTooltipCleared", function(tooltip) tooltip.justJunkDecisionShown = nil end)

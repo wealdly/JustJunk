@@ -1419,8 +1419,9 @@ local function PriceTooltipEnvironment()
 	e.Enum.TooltipDataLineType = { SellPrice = 11, NestedBlock = 19, ItemBinding = 20 }
 	e.Enum.TooltipDataItemBinding = { Soulbound = 3, BindOnPickup = 6, BindOnEquip = 7, BindOnUse = 8 }
 	local t = { link = "item:500", quality = 1, unit = 16, price = 3999, isOld = false, vendors = false, type = 0 }
-	local preCall, postCall
+	local startCall, preCall, postCall
 	e.TooltipDataProcessor = {
+		AddTooltipPreCall = function(kind, func) assert(kind == 0) startCall = func end,
 		AddLinePreCall = function(kind, func) assert(kind == 11) preCall = func end,
 		AddTooltipPostCall = function(kind, func) assert(kind == 0) postCall = func end,
 	}
@@ -1449,6 +1450,8 @@ local function PriceTooltipEnvironment()
 		tooltip.lines, tooltip.args = {}, {}
 		if tooltip.scripts.OnTooltipCleared then tooltip.scripts.OnTooltipCleared(tooltip) end
 		t.info = bag and { getterName = "GetBagItem", getterArgs = { 0, 1, n = 2 } } or { getterName = "GetHyperlink" }
+		if t.type == 0 then assert(not startCall(tooltip, { lines = lines }), "true would empty the tooltip") end
+		if t.onFill then t.onFill() end
 		for _, line in ipairs(lines) do
 			if line.type == 11 and not preCall(tooltip, line) then e.GameTooltip_OnTooltipAddMoney(tooltip, line.price) end
 		end
@@ -1606,6 +1609,46 @@ tests["the tooltip line replaces Oribos Exchange's lines while it is on"] = func
 	assert(retail.jj.ConfigModule.Get("merchant", "showAuctionValue") == false)
 end
 
+tests["the tooltip line replaces the wardrobe addon's sell and auction rows while it is on"] = function()
+	local e, _, t = PriceTooltipEnvironment()
+	local option = e.jj.ConfigUI.CreateGeneralOptions().args.interface.args.showAuctionValue
+	local rows = { ShowAuctionValue = true, ShowSellReason = true, ShowItemRule = true }
+	-- Whether its rows are on while a tooltip fills: it may add them before JustJunk adds its line.
+	local auction, reason
+	t.onFill = function() auction, reason = rows.ShowAuctionValue, rows.ShowSellReason end
+	local function Fill() t.Show({ Sells(16) }) end
+	Fill()
+	e.CaerdonWardrobeConfig = {}
+	Fill()
+	e.CaerdonWardrobeConfig = { Tooltip = rows }
+	Fill()
+	assert(auction == false and reason == false, "from the first tooltip on")
+	assert(rows.ShowItemRule == true, "the player's own rules stay")
+	-- Off with either option, and at logout so its saved settings stay.
+	local hide = e.jj.ConfigUI.CreateGeneralOptions().args.interface.args.hideOtherPriceLines
+	assert(hide.get() == true)
+	for _, switch in ipairs({ option, hide }) do
+		switch.set({}, false)
+		Fill()
+		assert(auction == true and reason == true)
+		switch.set({}, true)
+		Fill()
+		assert(auction == false)
+	end
+	e.Fire("PLAYER_LOGOUT")
+	assert(rows.ShowAuctionValue == true and rows.ShowSellReason == true)
+	-- A row the player switched off stays off; one they switch on again stays on.
+	rows.ShowSellReason = false
+	Fill()
+	rows.ShowAuctionValue = true
+	Fill()
+	assert(auction == true and reason == false)
+	option.set({}, false)
+	Fill()
+	e.Fire("PLAYER_LOGOUT")
+	assert(rows.ShowAuctionValue == true and rows.ShowSellReason == false)
+end
+
 tests["the age of a price is known whatever a recent scan says of the item"] = function()
 	local e = NewEnvironment(true)
 	e.Auctionator = nil
@@ -1632,6 +1675,9 @@ tests["an item Oribos Exchange marks as sold by vendors is known as one"] = func
 	assert(e.jj.MarketEngine.IsSoldByVendors("item:1") == false)
 	e.OEMarketInfo = nil
 	assert(e.jj.MarketEngine.IsSoldByVendors("item:1") == false)
+	local retail = NewEnvironment(false)
+	retail.OEMarketInfo = function(link) return link == 0 or { input = link, market = 49, days = 252 } end
+	assert(retail.jj.MarketEngine.IsSoldByVendors("item:1") == false, "the rule is WoW Forever's")
 end
 
 tests["decision tooltip style pins the palette and the fit rule"] = function()
@@ -2437,6 +2483,25 @@ local function PutItemOf(e, slot, id, classID, subClass, vendor, quality, price,
 	local bagSlot, item = e.Put(0, slot, id, vendor, count or 1, quality or 1, count and 20 or 1, price)
 	item.classID, item.subClass = classID, subClass
 	return bagSlot, item
+end
+
+tests["forever does not keep an item vendors sell for its auction price"] = function()
+	for _, case in ipairs({ { true, 252, true }, { true, 251, false }, { false, 252, false } }) do
+		local forever, days, sells = unpack(case)
+		local e = NewEnvironment(forever)
+		e.OEMarketInfo = function(link) return link == 0 or { input = link, market = 200000, days = days, age = 86400 } end
+		e.jj.MarketEngine.GetPrice = function() return 200000, "auctionator" end
+		PutItemOf(e, 2, 300, 7, 11, 9, 1, 200000, 20)
+		local sell, reason, source = e.jj.ItemEngine.GetBagSlotDecision(0, 2)
+		assert(sell == sells, tostring(forever) .. " " .. days .. ": " .. tostring(reason))
+		if sells then
+			assert(reason == "sold by vendors" and source == "vendors", tostring(reason))
+			local _, _, _, data = e.jj.ItemEngine.GetBagSlotDecision(0, 2)
+			assert(e.jj.ItemEngine.GetStaleAuctionValue(source, data) == nil, "no scan would change it")
+		else
+			assert(reason:find("^worth more on AH"), reason)
+		end
+	end
 end
 
 tests["make room for quest loot never offers the hearthstone"] = function()

@@ -1821,6 +1821,10 @@ local function CheckAuctionValue(itemData, keepAbove, valuePerSlot)
 	if itemData.bindType == JustJunk.BIND_TYPE.PICKUP or itemData.isSoulbound then
 		return true, "soulbound item - auction value irrelevant", "bound"
 	end
+	-- Whatever it is listed for: a buyer can get it from a vendor.
+	if JustJunk.MarketEngine.IsSoldByVendors(itemData.itemLink) then
+		return true, "sold by vendors", "vendors"
+	end
 
 	local preferred = JustJunk.ConfigModule.Get("merchant", "preferredPricingSource")
 	local auctionPrice, source = JustJunk.MarketEngine.GetPrice(itemData.itemLink, preferred)

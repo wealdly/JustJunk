@@ -332,7 +332,11 @@ function JustJunk.ConfigUI.CreateGeneralOptions()
 					}),
 					showAuctionValue = Bind("merchant", "showAuctionValue", {
 						type = "toggle", name = "Auction Value in Tooltips", order = 7,
-						desc = "End that line with the vendor price / auction price of the whole stack, on any item, in place of the game's Sell Price and Oribos Exchange's price lines. The higher price is white. A price alone is the vendor's; a dash means vendors don't buy it; a question mark means the auction price is over a week old.",
+						desc = "End that line with the vendor price / auction price of the whole stack, on any item, in place of the game's Sell Price. The higher price is white. A price alone is the vendor's; a dash means vendors don't buy it; a question mark means the auction price is over a week old.",
+					}),
+					hideOtherPriceLines = Bind("merchant", "hideOtherPriceLines", {
+						type = "toggle", name = "Hide Other Price Lines", order = 8,
+						desc = "With Auction Value in Tooltips on, leave out the lines of other addons that say the same: Oribos Exchange's prices and Caerdon Wardrobe's Sell and Auction rows. Their own settings come back when you log out or turn this off, and a line you turn on again yourself stays.",
 					}),
 				},
 			},
@@ -573,7 +577,7 @@ local BASIC = {}
 for _, path in ipairs({
 	"general.main.enabled", "general.main.merchantEnabled",
 	"general.interface.minimapButton", "general.interface.sellMarkerStyle",
-	"general.interface.showDecisionTooltips", "general.interface.showAuctionValue",
+	"general.interface.showDecisionTooltips", "general.interface.showAuctionValue", "general.interface.hideOtherPriceLines",
 	"selling.behavior.sellGreyJunk", "selling.behavior.replaceJunkWhenFull", "selling.behavior.cleanupJunk",
 	"selling.behavior.enableGear", "selling.behavior.keepCraftingMaterials",
 	"selling.behavior.leanBags",

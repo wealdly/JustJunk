@@ -202,8 +202,10 @@ end
 -- since the item was last listed when the data was compiled (251: more than 250).
 local ORIBOS_SOLD_BY_VENDORS = 252
 
--- Whether Oribos Exchange marks the item as one vendors sell without limit.
+-- Whether Oribos Exchange marks the item as one vendors sell without limit. WoW Forever only:
+-- what an auction lists such an item for says nothing there, since a buyer can go to the vendor.
 function JustJunk.MarketEngine.IsSoldByVendors(itemLink)
+	if not JustJunk.IS_FOREVER then return false end
 	local oeMarketInfo = rawget(_G, "OEMarketInfo")
 	if type(oeMarketInfo) ~= "function" then return false end
 	local ok, info = pcall(oeMarketInfo, itemLink, {})
