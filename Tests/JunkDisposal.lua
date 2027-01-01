@@ -2454,6 +2454,47 @@ local function LeanCharacter(skills, stacks, forever)
 	return e, function(slot) return e.jj.ItemEngine.GetBagSlotDecision(0, slot) end
 end
 
+tests["lean bags keeps the fish for the next cooking recipes, learned or not"] = function()
+	for index, case in ipairs({
+		-- Cooking skill, raw fish, how many, sold
+		{ 1, 6289, 2, false },    -- Longjaw Mud Snapper: learned at 50, yellow at 90
+		{ 7, 6289, 1, false },
+		{ 1, 6308, 20, true },    -- Bristle Whisker Catfish: learned at 100
+		{ 50, 6308, 2, false },
+		{ 130, 6289, 20, true },  -- grey
+	}) do
+		local e, Decide = LeanCharacter({ [185] = case[1] }, { { case[2], 7, 8, case[3] } })
+		e.settings.leanBags = true
+		local sell, reason = Decide(1)
+		assert(sell == case[4], index .. ": " .. tostring(reason))
+	end
+end
+
+tests["lean bags lets plain food go for enough cooked food of a higher level"] = function()
+	local BLEU, SNAPPER = 2070, 4592
+	local function Food(itemID, count, level, spell) return { itemID, 0, 5, count, level, useSpell = spell or "Food" } end
+	local function Decide(level, lean, ...)
+		local e, decide = LeanCharacter({}, { ... })
+		e.level, e.settings.leanBags = level, lean
+		-- The combat helper picks plain food over buff food.
+		e.LibStub = function(name)
+			return name == "JustAC-SpellDB" and { GetBestRecoveryItem = function(kind) return kind == "food" and BLEU or nil end } or nil
+		end
+		return decide
+	end
+	local buff = "Nutritious Food"
+	local decide = Decide(6, true, Food(BLEU, 5, 1), Food(SNAPPER, 19, 5, buff))
+	assert(decide(1) and not decide(2), "the cheese goes, the fish stays")
+	assert(not Decide(6, true, Food(BLEU, 5, 1), Food(SNAPPER, 9, 5, buff))(1), "too few")
+	assert(not Decide(4, true, Food(BLEU, 5, 1), Food(SNAPPER, 19, 5, buff))(1), "not edible yet")
+	assert(not Decide(6, true, Food(BLEU, 5, 5), Food(SNAPPER, 19, 5, buff))(1), "plain food of the same level")
+	assert(not Decide(6, true, Food(BLEU, 5, 1), Food(1179, 19, 5, "Drink"))(1), "a drink")
+	assert(not Decide(14, true, Food(4542, 20, 15), Food(4457, 10, 25, buff))(1), "for the next level, and nothing else is")
+	assert(not Decide(50, true, Food(16971, 20, 35), Food(8957, 10, 45, buff))(1), "gives a buff, though its spell is called Food")
+	assert(not Decide(6, false, Food(BLEU, 5, 1), Food(SNAPPER, 19, 5, buff))(1), "without Lean Bags")
+	assert(not Decide(6, true, Food(BLEU, 5, 1))(1), "the only food")
+end
+
 tests["leveling mode keeps what is made into something that still gives skill"] = function()
 	for _, case in ipairs({
 		-- skills, item, subclass, sold
@@ -2581,8 +2622,8 @@ tests["lean bags keeps materials for recipes near your skill, in useful amounts"
 		{ { [COOKING] = 92 }, 769, 7, 8, 20, true },      -- Boar Meat: next recipe is 100 points off
 		{ { [COOKING] = 160 }, 769, 7, 8, 10, false },
 		{ { [COOKING] = 160 }, 769, 7, 8, 9, true },      -- it takes 2 a craft
-		{ { [COOKING] = 125 }, 769, 7, 8, 10, false },    -- yellow at 200: 75 points off
-		{ { [COOKING] = 124 }, 769, 7, 8, 10, true },
+		{ { [COOKING] = 110 }, 769, 7, 8, 10, false },    -- yellow at 200: 90 points off
+		{ { [COOKING] = 109 }, 769, 7, 8, 10, true },
 		{ { [COOKING] = 229 }, 769, 7, 8, 10, false },
 		{ { [COOKING] = 230 }, 769, 7, 8, 10, true },     -- grey
 		{ { [ENCHANTING] = 10 }, 10938, 7, 12, 10, false }, -- Lesser Magic Essence: first recipe turns yellow at 75

@@ -798,9 +798,11 @@ end
 
 -- Lean Bags keeps a material only for recipes that give skill now or soon. The skill a recipe
 -- needs is not in the shipped data, only where it turns yellow, up to about 65 points later:
--- hence one that turns yellow within this many points of your skill. A side material, used by no more than this many such recipes and by none
+-- hence one that turns yellow within this many points of your skill. Most Cooking recipes turn
+-- yellow 40 points after the skill that learns them, twice as late as others: 90 there takes in
+-- the recipes up to 50 points ahead. A side material, used by no more than this many such recipes and by none
 -- whose product is itself needed, must also be enough for this many crafts.
-local LEAN_SKILL_REACH = 75
+local LEAN_SKILL_REACH = { [185] = 90, default = 75 }
 local LEAN_SIDE_RECIPES = 2
 local LEAN_MIN_CRAFTS = 5
 
@@ -845,13 +847,13 @@ local SALVAGED = "salvaged"
 
 -- How the item can still lead to a skill point, or nil when it can't: the profession's
 -- name, the number of such recipes, the fewest units one takes, and whether it is needed
--- through what is made from it (or in a way that can't be counted). With `reach`, only
--- recipes that turn yellow within that many points of your skill count.
-local function GetSkillUse(itemID, sources, reach, visited)
+-- through what is made from it (or in a way that can't be counted). With `lean`, only
+-- recipes that turn yellow within LEAN_SKILL_REACH of your skill count.
+local function GetSkillUse(itemID, sources, lean, visited)
 	visited[itemID] = true
 	local name, recipeCount, fewestUnits, isNeededFurther = nil, 0, nil, false
 	local function AddProduct(product, profession)
-		if product ~= 0 and not visited[product] and GetSkillUse(product, sources, reach, visited) then
+		if product ~= 0 and not visited[product] and GetSkillUse(product, sources, lean, visited) then
 			name, isNeededFurther = name or profession.name, true
 		end
 	end
@@ -862,10 +864,10 @@ local function GetSkillUse(itemID, sources, reach, visited)
 		if sources.skipped[skillLine] then
 			-- turned off for this character
 		elseif recipes then
-			local lastGrey = 0
+			local lastGrey, reach = 0, LEAN_SKILL_REACH[skillLine] or LEAN_SKILL_REACH.default
 			for _, recipe in ipairs(recipes) do
 				lastGrey = math.max(lastGrey, recipe.grey)
-				if not reach or recipe.yellow <= profession.rank + reach then
+				if not lean or recipe.yellow <= profession.rank + reach then
 					if recipe.grey > profession.rank then
 						name = name or profession.name
 						recipeCount = recipeCount + 1
@@ -904,8 +906,9 @@ local function GetCraftableProfession(itemData, sources)
 	for skillLine, profession in pairs(sources.professions) do
 		-- Rank 0 is a profession not learned yet (GetMaterialSources).
 		if profession.rank > 0 and not sources.skipped[skillLine] then
+			local reach = LEAN_SKILL_REACH[skillLine] or LEAN_SKILL_REACH.default
 			for _, recipe in ipairs(RECIPES_USING[skillLine] and RECIPES_USING[skillLine][itemData.itemID] or {}) do
-				if recipe.yellow <= profession.rank + LEAN_SKILL_REACH and recipe.grey > profession.rank
+				if recipe.yellow <= profession.rank + reach and recipe.grey > profession.rank
 					and JustJunk.Utils.HoldsReagents(recipe.row, 4, itemData) then
 					return profession.name
 				end
@@ -930,8 +933,7 @@ local function GetCraftingProfession(itemData)
 		if name then return name end
 	end
 	if leveling then
-		local name, recipeCount, fewestUnits, isNeededFurther = GetSkillUse(itemData.itemID, sources,
-			lean and LEAN_SKILL_REACH or nil, {})
+		local name, recipeCount, fewestUnits, isNeededFurther = GetSkillUse(itemData.itemID, sources, lean, {})
 		if name and (not lean or IsLeanMaterial(itemData, recipeCount, fewestUnits, isNeededFurther)) then
 			return name
 		end
@@ -1256,7 +1258,8 @@ local function BuildBestConsumables()
 		end
 	end
 
-	local types, bySpell = {}, {}
+	-- Under the number: ordinary food, plain and buff, for HasBetterMeal.
+	local types, bySpell = {}, { [FOOD_SPELL] = {} }
 	for _, entry in pairs(owned) do
 		local name, spellName = GetConsumableType(entry.link, entry.itemID)
 		entry.usable = IsUsableNow(entry.itemID, entry.requiredLevel)
@@ -1269,6 +1272,9 @@ local function BuildBestConsumables()
 				-- A leftover may go itself, so it lets nothing else go.
 				if not IsLeftoverFood({ itemID = entry.itemID, requiredLevel = entry.requiredLevel, stackCount = entry.count }) then
 					table.insert(types[name].carried, entry)
+					if FOREVER_FOOD[entry.itemID] == "plain" or FOREVER_FOOD[entry.itemID] == "buff" then
+						table.insert(bySpell[FOOD_SPELL], entry)
+					end
 				end
 			end
 		end
@@ -1343,6 +1349,16 @@ local function IsBestRecoveryConsumable(itemData)
 	local best = GetBestOfType(itemData)
 	return (IsRecoveryItem(itemData.itemID, itemData.subClassID) or (best ~= nil and best.recovery))
 		and not CarriesBetterOfType(itemData)
+end
+
+-- With Lean Bags, whether the bags hold enough food of a higher level, cooked food included, to
+-- let this plain food go. Of the same level both stay: the cooked food may be kept for its buff.
+-- So does food for a later level, which food for a level later still can't stand in for.
+local function HasBetterMeal(itemData)
+	if not LeanBags() or FOREVER_FOOD[itemData.itemID] ~= "plain"
+		or not IsUsableNow(itemData.itemID, itemData.requiredLevel) then return false end
+	RefreshBestConsumables()
+	return CarriesBetter(itemData, carriedBySpell[FOOD_SPELL], EnoughBetter(itemData), true)
 end
 
 -- For a leftover: true unless the bags hold as many better usable ones with the same use
@@ -1460,7 +1476,9 @@ end
 -- drop such items.
 local function GetSkillKeepReason(itemData)
 	local recommended, isBest
-	if IsLeftoverFood(itemData) then
+	if HasBetterMeal(itemData) then
+		-- Neither the best plain food nor the helper's pick, which prefers plain food, is needed.
+	elseif IsLeftoverFood(itemData) then
 		recommended, isBest = GetHelperPickReason(itemData), IsHighestCarried(itemData)
 	else
 		recommended, isBest = GetRecommendedReason(itemData), IsBestRecoveryConsumable(itemData)

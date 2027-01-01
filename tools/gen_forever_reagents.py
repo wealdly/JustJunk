@@ -18,6 +18,8 @@ PROFESSIONS = {
 }
 # Use spells of food and drink that come in level tiers; one with a spell of its own does something else.
 FOOD_SPELLS = {"Food", "Drink", "Nutritious Food", "Nutritious Drink"}
+# The aura that restores health while eating. Food whose spell does only that is plain: a buff is another effect.
+APPLY_AURA, RESTORES_HEALTH = "6", "84"
 BANDAGE_SPELL = "First Aid"
 POISONS = "40"
 # Consumables, trade goods and miscellaneous items: a quest item or a weapon is not fed to a pet.
@@ -65,15 +67,19 @@ def read_recipes(build):
 
 
 def read_used(build):
-    """The ordinary food and drink, and the skill each bandage that works everywhere needs."""
+    """The ordinary food and drink by kind, and the skill each bandage that works everywhere needs."""
     names = {row["ID"]: row["Name_lang"] for row in table("SpellName", build)}
     area_only = {row["SpellID"] for row in table("SpellCastingRequirements", build) if row["RequiredAreasID"] != "0"}
     uses = {row["ID"]: row["SpellID"] for row in table("ItemEffect", build) if row["TriggerType"] == ON_USE}
-    food, bandages = set(), set()
+    effects = {}
+    for row in table("SpellEffect", build):
+        effects.setdefault(row["SpellID"], set()).add((row["Effect"], row["EffectAura"]))
+    food, bandages = {"plain": set(), "buff": set(), "drink": set()}, set()
     for row in table("ItemXItemEffect", build):
         spell = uses.get(row["ItemEffectID"])
         if names.get(spell) in FOOD_SPELLS:
-            food.add(int(row["ItemID"]))
+            is_plain = effects.get(spell) == {(APPLY_AURA, RESTORES_HEALTH)}
+            food["drink" if "Drink" in names[spell] else "plain" if is_plain else "buff"].add(int(row["ItemID"]))
         elif names.get(spell) == BANDAGE_SPELL and spell not in area_only:
             bandages.add(row["ItemID"])
     skills = {int(row["ID"]): int(row["RequiredSkillRank"]) for row in table("ItemSparse", build) if row["ID"] in bandages}
@@ -106,7 +112,7 @@ def main():
     build = sys.argv[1]
     recipes, (food, bandages) = read_recipes(build), read_used(build)
     pet_food, poisons = read_class_supplies(build)
-    empty = [PROFESSIONS[line] for line in recipes if not recipes[line]] + ([] if food else ["food"]) + (
+    empty = [PROFESSIONS[line] for line in recipes if not recipes[line]] + [kind for kind in food if not food[kind]] + (
         [] if bandages else ["bandages"]) + ([] if pet_food else ["pet food"]) + ([] if poisons else ["poisons"])
     if empty:
         sys.exit(f"nothing found for {', '.join(empty)}: not written")
@@ -114,10 +120,11 @@ def main():
     for line, name in PROFESSIONS.items():
         rows = " ".join("{" + ",".join(map(str, recipe)) + "}," for recipe in sorted(recipes[line]))
         text += f"\t[{line}] = {{ -- {name}\n{wrap(rows)}\n\t}},\n"
-    text += "}\n\n-- Food and drink that differ by level tier (and, for cooked food, by the stat it gives).\n"
-    text += "JustJunk.FOREVER_FOOD = {}\nfor _, itemID in ipairs({\n"
-    text += wrap(", ".join(map(str, sorted(food))) + ",").replace("\t\t", "\t")
-    text += "\n}) do\n\tJustJunk.FOREVER_FOOD[itemID] = true\nend\n"
+    text += "}\n\n-- Food and drink that differ by level tier (and, for cooked food, by the stat it gives): \"plain\" food\n"
+    text += "-- only heals, \"buff\" food does more.\nJustJunk.FOREVER_FOOD = {}\nfor kind, items in pairs({\n"
+    for kind, items in food.items():
+        text += f"\t{kind} = {{\n{wrap(', '.join(map(str, sorted(items))) + ',')}\n\t}},\n"
+    text += "}) do\n\tfor _, itemID in ipairs(items) do JustJunk.FOREVER_FOOD[itemID] = kind end\nend\n"
     text += "\n-- The First Aid skill each bandage needs, which ranks them: their levels do not. Those that work only\n"
     text += "-- in one battleground are left out.\nJustJunk.FOREVER_BANDAGES = {\n"
     text += wrap(", ".join(f"[{item}]={skill}" for item, skill in sorted(bandages.items())) + ",").replace("\t\t", "\t")
@@ -133,7 +140,7 @@ def main():
     text += "\n}\n"
     target = Path(__file__).resolve().parent.parent / "ForeverReagents.lua"
     target.write_text(text, encoding="utf-8", newline="\r\n")
-    print(f"{target.name}: {sum(map(len, recipes.values()))} recipes, {len(food)} food and drink, "
+    print(f"{target.name}: {sum(map(len, recipes.values()))} recipes, {sum(map(len, food.values()))} food and drink, "
           f"{len(bandages)} bandages, {sum(map(len, pet_food.values()))} pet foods, {len(poisons)} poisons, build {build}")
 
 
