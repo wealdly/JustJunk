@@ -1,11 +1,13 @@
 ----------------------------------------------------------------------
--- ItemControls.lua - Item decision tooltips
+-- ItemControls.lua - Item tooltips: auction value and decision
 --
--- At most one line on a bag item's tooltip, answering one question: will
+-- On any item's tooltip the auction value JustJunk uses for it:
+--   JustJunk AH value 39s (sold by vendors)
+-- Then at most one line on a bag item's, answering one question: will
 -- JustJunk sell this?
 --   JustJunk sell (low AH value)
 --   JustJunk keep (Tailoring material)
--- A sale always shows. A keep shows only when its reason is news, so no line
+-- A sale always shows. A keep shows only when its reason is news, so no such line
 -- means JustJunk won't sell the item. Greys (the game already marks them),
 -- keeps the game's own tooltip explains (Soulbound, Quest Item, refund timers)
 -- and internal reasons get no line. Gear that JustGear's line already explains
@@ -164,27 +166,29 @@ local function MatchPatterns(patterns, reason)
 	return nil
 end
 
--- What auctioning gains over vendoring, after costs: "AH +12 40" with the game's
--- coin icons, "each" for a stack judged per item. Copper is dropped once there is
+-- An amount with the game's coin icons, or nil for none. Copper is dropped once there is
 -- silver, and silver from 100g up, to keep the line short.
+local function Amount(gold, silver, copper)
+	local coin = TooltipStyle.Coins()
+	if gold and gold >= 100 then
+		return gold .. coin.g
+	elseif gold and gold > 0 then
+		return gold .. coin.g .. (silver and silver > 0 and " " .. silver .. coin.s or "")
+	elseif silver and silver > 0 then
+		return silver .. coin.s
+	elseif copper and copper > 0 then
+		return copper .. coin.c
+	end
+	return nil
+end
+
+-- What auctioning gains over vendoring, after costs: "AH +12 40", "each" for a stack
+-- judged per item.
 local function AuctionGain(reason)
 	if not reason:find("^worth more on AH") then return nil end
 	local profit, each = reason:match(", ([^,]-) profit( ?e?a?c?h?) after costs%)$")
-	local gold = profit and tonumber(profit:match("(%d+)g"))
-	local silver = profit and tonumber(profit:match("(%d+)s"))
-	local copper = profit and tonumber(profit:match("(%d+)c"))
-	local coin = TooltipStyle.Coins()
-	local amount
-	if gold and gold >= 100 then
-		amount = gold .. coin.g
-	elseif gold and gold > 0 then
-		amount = gold .. coin.g
-		if silver and silver > 0 then amount = amount .. " " .. silver .. coin.s end
-	elseif silver and silver > 0 then
-		amount = silver .. coin.s
-	elseif copper and copper > 0 then
-		amount = copper .. coin.c
-	end
+	local amount = profit and Amount(tonumber(profit:match("(%d+)g")), tonumber(profit:match("(%d+)s")),
+		tonumber(profit:match("(%d+)c")))
 	if not amount then return "worth auctioning" end
 	return "AH +" .. amount .. (each == " each" and " each" or "")
 end
@@ -282,7 +286,85 @@ function JustJunk.ItemControls.AppendDecisionTooltip(tooltip, bag, slot)
 	tooltip:Show()
 end
 
+-- With JustJunk's own price on the tooltip, Oribos Exchange's price lines are switched off through
+-- its public function, for the session: its saved setting stays as the player left it. Lines the
+-- player switched off stay off, and once they use /oetooltip, which calls the same function, their
+-- choice stands.
+local oribosHidden, hooked, ownCall, playerChose = false, false, false, false
+local function SyncOribosLines(replace)
+	local oribosTooltip = rawget(_G, "OETooltip")
+	if type(oribosTooltip) ~= "function" or replace == oribosHidden or playerChose then return end
+	if replace and select(2, pcall(oribosTooltip)) ~= true then return end
+	if not hooked then
+		hooked = true
+		hooksecurefunc("OETooltip", function(...)
+			if not ownCall and select("#", ...) > 0 then playerChose = true end
+		end)
+	end
+	ownCall = true
+	if pcall(oribosTooltip, not replace) then oribosHidden = replace end
+	ownCall = false
+end
+
+local function ShowsAuctionValue()
+	return JustJunk.ConfigModule.Get(nil, "enabled") == true
+		and JustJunk.ConfigModule.Get("merchant", "showAuctionValue") == true
+end
+
+-- Whether the tooltip's binding line says the item can't be auctioned.
+local function IsBound(data)
+	local binding = Enum.TooltipDataItemBinding
+	for _, line in ipairs(data.lines) do
+		-- From here on the lines are those of the item a recipe makes.
+		if line.type == Enum.TooltipDataLineType.NestedBlock then return false end
+		if line.type == Enum.TooltipDataLineType.ItemBinding then
+			return line.bonding ~= binding.BindOnEquip and line.bonding ~= binding.BindOnUse
+		end
+	end
+	return false
+end
+
+-- The auction value line for the tooltip's item, or nil for none.
+local function AuctionValueLine(tooltip, data)
+	local _, link = TooltipUtil.GetDisplayedItem(tooltip)
+	if IsSecret(link) or type(link) ~= "string" or IsBound(data) then return nil end
+	local _, _, quality, _, _, _, _, maxStack = C_Item.GetItemInfo(link)
+	if not quality or quality == 0 then return nil end
+	local market, preferred = JustJunk.MarketEngine, JustJunk.ConfigModule.Get("merchant", "preferredPricingSource")
+	local price, source = market.GetPrice(link, preferred)
+	local amount = Amount(math.floor(price / 10000), math.floor(price / 100) % 100, math.floor(price) % 100)
+	if not amount then return nil end
+	local note
+	if market.IsSoldByVendors(link) then
+		note = "sold by vendors"
+	elseif market.IsPriceOld(link, source) then
+		note = "old price"
+	end
+	return TooltipStyle.Fit("AH value " .. amount .. (maxStack and maxStack > 1 and " each" or ""), { note })
+end
+
+local function AppendAuctionValue(tooltip, data)
+	if (tooltip ~= GameTooltip and tooltip ~= rawget(_G, "ItemRefTooltip")) or tooltip:IsForbidden() then return end
+	local wanted = ShowsAuctionValue()
+	SyncOribosLines(wanted)
+	if not wanted then return end
+	local ok, body = pcall(AuctionValueLine, tooltip, data)
+	if not ok then
+		JustJunk.Utils.Debug("Tooltip", "Auction value failed: " .. tostring(body))
+	elseif body then
+		local r, g, b = TooltipStyle.RGB("keep")
+		tooltip:AddLine(TooltipStyle.Line(body, "keep"), r, g, b, true)
+	end
+end
+
 function JustJunk.ItemControls.Initialize()
+	local processor = rawget(_G, "TooltipDataProcessor")
+	if processor and processor.AddTooltipPostCall then
+		processor.AddTooltipPostCall(Enum.TooltipDataType.Item, AppendAuctionValue)
+		local frame = CreateFrame("Frame")
+		frame:RegisterEvent("PLAYER_LOGOUT")
+		frame:SetScript("OnEvent", function() SyncOribosLines(false) end)
+	end
 	if GameTooltip and GameTooltip.SetBagItem and type(hooksecurefunc) == "function" then
 		GameTooltip:HookScript("OnTooltipCleared", function(tooltip) tooltip.justJunkDecisionShown = nil end)
 		hooksecurefunc(GameTooltip, "SetBagItem", JustJunk.ItemControls.AppendDecisionTooltip)

@@ -77,10 +77,16 @@ When in doubt, it keeps: if no price addon is there to value an item, or its typ
 ### Item Decision Tooltips
 
 - Bag-item tooltips get one line saying whether JustJunk sells the item and, in a few words, why (for example "JustJunk sell (low AH value)"), using the same rules as bag markers
-- No JustJunk line means JustJunk won't sell the item. A keep only gets a line when its reason is news (for example "JustJunk keep (Tailoring material)"); greys and what the game's tooltip or JustGear's line already says get none
+- No sell or keep line means JustJunk won't sell the item. A keep only gets a line when its reason is news (for example "JustJunk keep (Tailoring material)"); greys and what the game's tooltip or JustGear's line already says get none
 - When the verdict rested on an auction price that is old (more than 7 days) or missing, the line adds "update AH values", and a merchant visit that sold such items says so once in chat. A missing price is flagged only while none of your price addons has read the whole auction house in the last 7 days; after that the item just was not listed, and the note stays away. What counts: a full Auctionator scan (recognized by prices from the last 7 days for at least three of Linen Cloth, Strange Dust, Copper Ore, Light Leather and Peacebloom), BootyBayBroker's delivered prices from the last 7 days, on WoW Forever Oribos Exchange data from the last 7 days, or, for weapons and armor, a OneForAll gear scan. With TradeSkillMaster or Mastercraft alone (on Retail also Oribos Exchange), a missing price always carries the note; with OneForAll alone, only weapons and armor can get it, since it prices nothing else
 - While a price addon is still loading its prices after login, an item that would sell for having no auction price, or only an old one (on WoW Forever, or only one from Oribos Exchange), is kept instead for up to two minutes ("JustJunk keep (AH value loading)") and decided as usual once the prices are in
 - Toggle under **General > Interface > Item Decision Tooltips**
+
+### Auction Value in Tooltips
+
+- Any item's tooltip shows the auction price JustJunk uses (for example "JustJunk AH value 39s"), with "sold by vendors" or "old price" when that applies. Grey and bound items get none
+- It takes the place of Oribos Exchange's own price lines while it is on. Oribos Exchange keeps supplying prices, and its lines come back when you turn this off. Once you use `/oetooltip on` or `/oetooltip off`, that choice stands until the next login or reload. On Retail, Oribos Exchange's battle pet prices are hidden with its other lines
+- On by default on WoW Forever, off on Retail. Toggle under **General > Interface > Auction Value in Tooltips**
 
 ### Bag-Space Recovery
 
@@ -156,7 +162,7 @@ JustJunk reads auction-price data from whichever of these you have installed, to
 - **Mastercraft** (WoW Forever) - its own auction house price scan. A price for an item it no longer found listed counts as old
 - **BootyBayBroker** (Retail and WoW Forever) - the prices it holds for your realm. JustJunk only asks it for prices, through the functions it publishes for other addons: it changes none of BootyBayBroker's settings, and hiding BootyBayBroker's own tooltips and panels in its settings does not affect JustJunk
 
-The first fresh price in that order is used: a price more than 7 days old gives way to a newer one further down. If every price is old, the first one is used; on WoW Forever, Oribos Exchange's if it is newer. **Selling Rules > Preferred Pricing Source** moves one addon to the front.
+The first fresh price in that order is used: a price more than 7 days old gives way to a newer one further down. If every price is old, the first one is used; on WoW Forever, Oribos Exchange's if it is newer. One odd listing does not count there: a price more than 3 times above, or less than a third of, both the auction house and the region price of Oribos Exchange is ignored. **Selling Rules > Preferred Pricing Source** moves one addon to the front.
 
 None are required, but installing at least one is recommended: without a price addon, JustJunk keeps consumables, trade goods and most other non-grey items (it won't sell what it can't value). It still sells grey junk, soulbound items its rules clear, and common or unusable gear. Oribos Exchange is the lowest-effort way to get full price-aware selling, and serves as a reliable fallback behind TSM/Auctionator.
 

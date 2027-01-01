@@ -330,6 +330,10 @@ function JustJunk.ConfigUI.CreateGeneralOptions()
 						type = "toggle", name = "Item Decision Tooltips", order = 6,
 						desc = "Show whether JustJunk sells a bag item, and why. No line means it keeps the item; grey junk gets no line.",
 					}),
+					showAuctionValue = Bind("merchant", "showAuctionValue", {
+						type = "toggle", name = "Auction Value in Tooltips", order = 7,
+						desc = "Show the auction price JustJunk uses on item tooltips, in place of Oribos Exchange's price lines. Not for grey or bound items.",
+					}),
 				},
 			},
 			lootAlert = {
@@ -569,7 +573,7 @@ local BASIC = {}
 for _, path in ipairs({
 	"general.main.enabled", "general.main.merchantEnabled",
 	"general.interface.minimapButton", "general.interface.sellMarkerStyle",
-	"general.interface.showDecisionTooltips",
+	"general.interface.showDecisionTooltips", "general.interface.showAuctionValue",
 	"selling.behavior.sellGreyJunk", "selling.behavior.replaceJunkWhenFull", "selling.behavior.cleanupJunk",
 	"selling.behavior.enableGear", "selling.behavior.keepCraftingMaterials",
 	"selling.behavior.leanBags",

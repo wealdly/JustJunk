@@ -31,6 +31,7 @@ ROWS = [
      r"function [\w.:]*\bNAME\(|\bNAME\s*=[^=]"),
     ("OEMarketInfo", "OribosExchange", OE, r"function NAME\(item"),
     ("OEMarketInfo(0)", "OribosExchange", OE, r"if item == 0 then"),
+    ("OETooltip", "OribosExchange", OE, r"function NAME\(\.\.\.\)"),
     ("age days input market region", "OribosExchange", OE, r"tr\['NAME'\] = "),
     ("fixed var", "OneForAll", "AHScan.lua", SAVED_SCAN + "NAME = "),
     ("t", "OneForAll", "AHScan.lua", SAVED_SCAN + r"t = time\(\)"),

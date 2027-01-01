@@ -202,6 +202,14 @@ end
 -- since the item was last listed when the data was compiled (251: more than 250).
 local ORIBOS_SOLD_BY_VENDORS = 252
 
+-- Whether Oribos Exchange marks the item as one vendors sell without limit.
+function JustJunk.MarketEngine.IsSoldByVendors(itemLink)
+	local oeMarketInfo = rawget(_G, "OEMarketInfo")
+	if type(oeMarketInfo) ~= "function" then return false end
+	local ok, info = pcall(oeMarketInfo, itemLink, {})
+	return ok and type(info) == "table" and info.days == ORIBOS_SOLD_BY_VENDORS
+end
+
 -- Days since the Oribos Exchange data set was compiled (its "age" field, in seconds). It
 -- keeps the last price of an item no longer listed, so on WoW Forever the days since this
 -- auction house last had the item are added; they say nothing of the regional price that
@@ -709,13 +717,6 @@ local function Ask(config, field, itemLink)
 	return false
 end
 
--- The price (0 without one), a note on it, and true when the source failed to answer.
-local function GetPriceBySource(config, itemLink)
-	local ok, price, note, failed = Ask(config, "price", itemLink)
-	return price or 0, note, not ok or failed == true
-end
-JustJunk.MarketEngine.GetPriceBySource = GetPriceBySource
-
 -- The age of a source's price in days (nil when it cannot say), a note for the "why"
 -- text, and whether the price is old: more than OLD_PRICE_DAYS days, or marked old by
 -- the source whatever its age. A price of unknown age is not old: no guessing.
@@ -724,6 +725,43 @@ local function GetPriceAge(config, itemLink)
 	if type(age) ~= "number" then age = nil end
 	return age, note, alwaysOld == true or (age ~= nil and age > OLD_PRICE_DAYS)
 end
+
+-- Whether the price GetPrice answered from this source is an old one.
+function JustJunk.MarketEngine.IsPriceOld(itemLink, sourceID)
+	local config = SOURCES[sourceID]
+	return config ~= nil and select(3, GetPriceAge(config, itemLink))
+end
+
+-- A scan price this many times above or below both Oribos Exchange medians is an outlier. In real
+-- data that is rare (85 of 3,872 items), and the scanner's own earlier scans bore out nearly all of it.
+local OUTLIER_FACTOR = 3
+
+-- On WoW Forever, whether a price comes from one odd listing. The scans all see the same cheapest
+-- listing, so they cannot vouch for each other; the medians of this auction house and of the region
+-- can. A random-bonus version is left alone: its medians may be those of the plain item.
+local function IsOutlier(config, itemLink, price)
+	local oribos = SOURCES.oribos
+	if not JustJunk.IS_FOREVER or config == oribos or select(3, OneForAllVariantKey(itemLink))
+		or not JustJunk.MarketEngine.IsSourceAvailable("oribos") then return false end
+	local ok, info = pcall(rawget(_G, "OEMarketInfo"), itemLink, {})
+	if not ok or type(info) ~= "table" or info.input ~= itemLink then return false end
+	-- Nobody can tell how old its price of an item vendors sell is.
+	if info.days == ORIBOS_SOLD_BY_VENDORS then return false end
+	local market, region = PositiveNumber(info, "market"), PositiveNumber(info, "region")
+	if not market or not region or select(3, GetPriceAge(oribos, itemLink)) then return false end
+	return price > OUTLIER_FACTOR * math.max(market, region) or price * OUTLIER_FACTOR < math.min(market, region)
+end
+
+-- The price (0 without one), a note on it, true when the source failed to answer, and true when
+-- the price is an outlier.
+local function GetPriceBySource(config, itemLink)
+	local ok, price, note, failed = Ask(config, "price", itemLink)
+	price = price or 0
+	local isOutlier = price > 0 and IsOutlier(config, itemLink, price)
+	if isOutlier then note = (note and note .. ", " or "") .. "ignored: far off the Oribos Exchange medians" end
+	return price, note, not ok or failed == true, isOutlier
+end
+JustJunk.MarketEngine.GetPriceBySource = GetPriceBySource
 
 -- True while an installed source has no answer yet, which is not "no price".
 -- A source is waited for PENDING_MAX seconds from when it was first seen not ready:
@@ -825,9 +863,9 @@ function JustJunk.MarketEngine.GetPrice(itemLink, preferredSource)
 			if IsSourcePending(config) then
 				pending = true
 			else
-				local price, _, failed = GetPriceBySource(config, itemLink)
+				local price, _, failed, isOutlier = GetPriceBySource(config, itemLink)
 				anyFailed = anyFailed or failed
-				if price > 0 then
+				if price > 0 and not isOutlier then
 					local age, _, isOld = GetPriceAge(config, itemLink)
 					local isAnyVersion = select(2, Ask(config, "anyVersion", itemLink)) == true
 					if not isOld and not isAnyVersion and not (config.filler and pending) then

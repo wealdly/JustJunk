@@ -156,8 +156,9 @@ local function NewEnvironment(forever)
 		if type(target) == "string" then hook, name, target = name, target, env end
 		local original = target[name]
 		target[name] = function(...)
-			original(...)
+			local result = original(...)
 			hook(...)
+			return result
 		end
 	end
 	env.StaticPopupDialogs = {}
@@ -1403,6 +1404,128 @@ tests["decision tooltips are one styled line"] = function()
 		tip:SetBagItem(0, 1)
 		assert(#tip.lines == 0)
 	end
+end
+
+tests["item tooltips get the auction value JustJunk uses, in place of Oribos Exchange's lines"] = function()
+	local e, tip = TooltipEnvironment(true)
+	local BINDING = { Soulbound = 3, BindOnPickup = 6, BindOnEquip = 7, BindOnUse = 8 }
+	e.Enum.TooltipDataType = { Item = 0 }
+	e.Enum.TooltipDataLineType = { NestedBlock = 19, ItemBinding = 20 }
+	e.Enum.TooltipDataItemBinding = BINDING
+	local hook
+	e.TooltipDataProcessor = { AddTooltipPostCall = function(kind, func) assert(kind == 0) hook = func end }
+	e.ItemRefTooltip = NewTooltip(e)
+	local shown, oribosOn, calls = "item:500", true, 0
+	e.TooltipUtil = { GetDisplayedItem = function() return "Name", shown, 500 end }
+	local quality, maxStack = 1, 1
+	e.C_Item.GetItemInfo = function() return "Name", nil, quality, 1, 1, nil, nil, maxStack end
+	local price, isOld, vendors = 3999, false, false
+	local market = e.jj.MarketEngine
+	market.GetPrice = function() return price, price > 0 and "oribos" or "no_data" end
+	market.IsPriceOld = function(_, source) assert(source == "oribos") return isOld end
+	market.IsSoldByVendors = function() return vendors end
+	e.jj.ItemControls.Initialize()
+	-- As in the game, where it loads after JustJunk.
+	e.OETooltip = function(...)
+		if select("#", ...) > 0 then oribosOn = ... calls = calls + 1 end
+		return oribosOn
+	end
+	local function Line(bonding, tooltip)
+		tooltip = tooltip or tip
+		tooltip.lines, tooltip.args = {}, {}
+		hook(tooltip, { lines = { { type = 0 }, bonding and { type = 20, bonding = bonding } } })
+		assert(#tooltip.lines <= 1)
+		return tooltip.lines[1]
+	end
+	local coin = e.jj.TooltipStyle.COIN
+	assert(Line() == KeepLine("AH value 39" .. coin.s), Line())
+	assert(oribosOn == false, "its lines are replaced from the first tooltip on")
+	assert(tip.args[1][4] == true, "wrapped")
+	assert(Line(nil, e.ItemRefTooltip) ~= nil and Line(nil, NewTooltip(e)) == nil, "the two item tooltips only")
+	maxStack, price = 20, 12345
+	assert(Line() == KeepLine("AH value 1" .. coin.g .. " 23" .. coin.s .. " each"), Line())
+	maxStack, price, vendors = 1, 49, true
+	assert(Line() == KeepLine("AH value 49" .. coin.c .. " (sold by vendors)"), Line())
+	vendors, isOld = false, true
+	assert(Line() == KeepLine("AH value 49" .. coin.c .. " (old price)"), Line())
+	isOld = false
+	assert(Line(BINDING.BindOnEquip) and Line(BINDING.BindOnUse))
+	assert(not Line(BINDING.Soulbound) and not Line(BINDING.BindOnPickup), "can't be auctioned")
+	-- A recipe's tooltip goes on with the crafted item's lines, its binding included.
+	tip.lines = {}
+	hook(tip, { lines = { { type = 0 }, { type = 19 }, { type = 20, bonding = BINDING.BindOnPickup } } })
+	assert(#tip.lines == 1, "the recipe itself can be auctioned")
+	quality = 0
+	assert(not Line(), "greys are junk whatever the auction house says")
+	quality, price = 1, 0
+	assert(not Line(), "no price")
+	price, shown = 3999, nil
+	assert(not Line(), "no item")
+	shown, e.issecretvalue = "item:500", function(value) return value == shown end
+	assert(not Line(), "a secret link")
+	e.issecretvalue, market.GetPrice = nil, function() error("broken") end
+	assert(not Line(), "an error costs the line alone")
+	market.GetPrice = function() return 3999, "oribos" end
+
+	-- Off: the line goes and Oribos Exchange's lines are back; at logout too, so its saved setting stays.
+	local option = e.jj.ConfigUI.CreateGeneralOptions().args.interface.args.showAuctionValue
+	assert(option.get() == true)
+	option.set({}, false)
+	assert(not Line() and oribosOn == true)
+	option.set({}, true)
+	assert(Line() and oribosOn == false)
+	e.Fire("PLAYER_LOGOUT")
+	assert(oribosOn == true)
+
+	-- Lines the player switched off themselves are left alone.
+	oribosOn, calls = false, 0
+	assert(Line())
+	option.set({}, false)
+	assert(not Line() and oribosOn == false and calls == 0)
+	-- So is what they choose meanwhile, which /oetooltip sets through the same function.
+	for _, choice in ipairs({ false, true }) do
+		oribosOn = true
+		e.Load("ItemControls")
+		e.jj.ItemControls.Initialize()
+		option.set({}, true)
+		assert(Line() and oribosOn == false)
+		e.OETooltip(choice)
+		assert(Line() and oribosOn == choice, "not hidden again")
+		option.set({}, false)
+		assert(not Line() and oribosOn == choice)
+		e.Fire("PLAYER_LOGOUT")
+		assert(oribosOn == choice)
+	end
+	local retail = TooltipEnvironment(false)
+	assert(retail.jj.ConfigModule.Get("merchant", "showAuctionValue") == false)
+end
+
+tests["the age of a price is known whatever a recent scan says of the item"] = function()
+	local e = NewEnvironment(true)
+	e.Auctionator = nil
+	local days = 60
+	e.OEMarketInfo = function(link)
+		return link == 0 or { input = link, market = 3999, age = 86400, days = link == "item:1" and days or 0 }
+	end
+	local market = e.jj.MarketEngine
+	assert(market.GetValueState("item:1") == nil, "nothing the player could update")
+	assert(market.IsPriceOld("item:1", "oribos") == true)
+	days = 1
+	assert(market.IsPriceOld("item:1", "oribos") == false)
+	assert(market.IsPriceOld("item:1", "no_data") == false)
+end
+
+tests["an item Oribos Exchange marks as sold by vendors is known as one"] = function()
+	local e = NewEnvironment(true)
+	local days = 252
+	e.OEMarketInfo = function(link) return link == 0 or { input = link, market = 49, days = days } end
+	assert(e.jj.MarketEngine.IsSoldByVendors("item:1") == true)
+	days = 251
+	assert(e.jj.MarketEngine.IsSoldByVendors("item:1") == false)
+	e.OEMarketInfo = function() error("broken") end
+	assert(e.jj.MarketEngine.IsSoldByVendors("item:1") == false)
+	e.OEMarketInfo = nil
+	assert(e.jj.MarketEngine.IsSoldByVendors("item:1") == false)
 end
 
 tests["decision tooltip style pins the palette, the tag and the fit rule"] = function()
@@ -5690,6 +5813,53 @@ tests["the first fresh price in order wins, whichever source has it"] = function
 	end
 end
 
+tests["a scan far off both Oribos Exchange medians is dropped on WoW Forever"] = function()
+	local function Price(forever, scanned, market, region, days, link, seen)
+		local e = NewEnvironment(forever)
+		OnForeverRealm(e)
+		AddPriceAges(e)
+		e.OEMarketInfo = function(item)
+			return item == 0 or { input = item, market = market, region = region, age = (days or 1) * DAY, days = seen }
+		end
+		link = link or "item:1"
+		e.Auctionator.API.v1.IsAuctionDataExactByItemLink = function() return true end
+		e.prices[link], e.ages[link] = scanned, 2
+		local price, source = e.jj.MarketEngine.GetPrice(link)
+		return price, source, e, link
+	end
+	local function Check(wanted, source, ...)
+		local price, actual = Price(...)
+		if price ~= wanted or actual ~= source then error(price .. " " .. tostring(actual), 2) end
+	end
+	Check(3999, "oribos", true, 29900, 3999, 3250)      -- one overpriced listing
+	Check(1222, "oribos", true, 250, 1222, 1311)        -- one sold off cheap
+	Check(11997, "auctionator", true, 11997, 3999, 3250) -- three times as much is still possible
+	Check(3999, "oribos", true, 11998, 3999, 3250)
+	Check(29900, "auctionator", true, 29900, 3999, 20000) -- the medians do not agree
+	Check(29900, "auctionator", true, 29900, 3999, nil)
+	Check(29900, "auctionator", true, 29900, 0, 3250)
+	Check(29900, "auctionator", true, 29900, 3999, 3250, 8) -- old medians say nothing
+	Check(29900, "auctionator", true, 29900, 3999, 3250, 1, nil, 20)
+	Check(29900, "auctionator", true, 29900, 3999, 3250, 1, nil, 252) -- sold by vendors: a price of any age
+	Check(29900, "auctionator", false, 29900, 3999, 3250)
+	-- The medians may be of the plain item, not of this version.
+	Check(29900, "auctionator", true, 29900, 3999, 3250, 1, EAGLE_LINK)
+
+	-- Every scan of the auction house saw the same listing, so they are no second opinion.
+	local _, _, e = Price(true, 29900, 3999, 3250)
+	e.MastercraftDB = { pricesUnitFixed = true, prices = { ["us-normal-Alliance"] = { items = {
+		[1] = { p = 29900, t = e.clock - 2 * DAY } } } } }
+	e.jj.MarketEngine.ClearCache()
+	assert(e.jj.MarketEngine.SOURCES.mastercraft.price("item:1") == 29900)
+	AssertPrice(e, "item:1", 3999, "oribos")
+	assert(State(e, "item:1") == "fresh")
+	AssertPrice(e, "item:1", 3999, "oribos", "auctionator")
+	-- /jj inspect pricing prints this note.
+	local price, note, failed, isOutlier = e.jj.MarketEngine.GetPriceBySource(e.jj.MarketEngine.SOURCES.auctionator, "item:1")
+	assert(price == 29900 and note == "ignored: far off the Oribos Exchange medians" and not failed and isOutlier)
+	assert(select(2, e.jj.MarketEngine.GetPriceBySource(e.jj.MarketEngine.SOURCES.oribos, "item:1")) == nil)
+end
+
 tests["an old price gives way to the first fresh one of several"] = function()
 	local e = NewEnvironment(true)
 	OnForeverRealm(e)
@@ -6788,7 +6958,7 @@ tests["settings panel shows the basics and hides the rest until Show Advanced Se
 	local basic = {
 		general.main, general.main.args.enabled, general.main.args.merchantEnabled,
 		general.interface, general.interface.args.minimapButton, general.interface.args.sellMarkerStyle,
-		general.interface.args.showDecisionTooltips,
+		general.interface.args.showDecisionTooltips, general.interface.args.showAuctionValue,
 		general.lootAlert, general.lootAlert.args.lootAlert, general.lootAlert.args.lootAlertMinimum,
 		selling.behavior, selling.behavior.args.sellGreyJunk, selling.behavior.args.replaceJunkWhenFull,
 		selling.behavior.args.cleanupJunk, selling.behavior.args.enableGear,
