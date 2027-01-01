@@ -87,6 +87,14 @@ are a median over days, theirs are of the moment). A preferred source
 - On WoW Forever a link that names a random-bonus variant asks Oribos Exchange third, as on Retail:
   its data has a price per item, item level and bonus name, while Mastercraft's price is the lowest
   of all variants and BootyBayBroker's and OneForAll's can be the item's own.
+- On WoW Forever an outlier is skipped (`IsOutlier`): a price more than `OUTLIER_FACTOR` (3) times above,
+  or less than a third of, both the `market` and the `region` median of Oribos Exchange, when its data
+  is fresh and has both, and vendors do not sell the item (that price has no known age). The other sources do not vote: Auctionator, OneForAll and Mastercraft read
+  the same cheapest listing, so they repeat an overpriced one. Measured on 2027-01-01 (US Normal
+  Alliance, 3,872 items with a fresh Auctionator price and both medians): 59 above, 26 below. Of the
+  56 above with 3 or more earlier scan days, all were at least twice the median of those days; of the
+  25 below, 24 were at most half of it. Not applied to random-bonus gear, whose medians can be those of
+  the plain item, nor on Retail, where nothing was measured.
 - Fresh first: walking the order, the first fresh price wins, whichever source has it. A price is
   old when its source reports an age above `OLD_PRICE_DAYS`, or marks it old itself (see
   Mastercraft below); a source that cannot report an age is fresh. When no source has a fresh

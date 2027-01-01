@@ -1,6 +1,8 @@
 # Tooltip style
 
-How JustJunk's line looks and reads on a bag item's tooltip. The look lives in
+How JustJunk's lines look and read on item tooltips: the decision on a bag item's, and the
+[auction value](#auction-value-line) on any item's. This page is about the decision line unless it
+says otherwise. The look lives in
 [TooltipStyle.lua](../TooltipStyle.lua) (tag, palette, fit rule); which line shows, and its words,
 in [ItemControls.lua](../ItemControls.lua). `Tests/JunkDisposal.lua` pins both. JustGear keeps its
 own copy of the same style (its `Documentation/TOOLTIP_STYLE.md`); the two are copied, not shared,
@@ -13,8 +15,8 @@ because JustJunk runs without JustGear. Not yet checked in game: see the end of 
 - **Tag**: `JustJunk` in `#00ccff`, no colon, one space after it. Pawn's lines read `Scale:`.
 - **Verdict** first, in lower case: `sell` or `keep`. One reason at most, in brackets, 2-4 words,
   then at most the one note `update AH values` (see [Words](#words)) in the same brackets.
-- At most one line per item, no spacer. The only icons are the coins in an auction gain
-  (`AH +12 40`, see [Words](#words)); no other auction value is shown. Added with
+- At most one decision line per item, no spacer. The only icons are the coins in an auction gain
+  (`AH +12 40`, see [Words](#words)) and in the auction value. Added with
   `AddLine(..., true)` so a long profession name wraps instead of widening the tooltip. The text
   after the tag aims for 40 characters (`TooltipStyle.Fit`): the first qualifier always stays, a
   later one only while the text still fits, and wrapping catches the rest.
@@ -32,7 +34,7 @@ colour of its own: it takes its verdict's colour, since JustJunk's palette has n
 
 ## When there is a line
 
-A line answers one question: will JustJunk sell this? **No line means JustJunk won't sell it.**
+A line answers one question: will JustJunk sell this? **No decision line means JustJunk won't sell it.**
 
 - `sell` always shows, except for greys (the game already marks them) and while Merchant Automation is off
   (nothing sells by itself).
@@ -88,6 +90,28 @@ to update: `keep (no price source)`. Not checked in game.
 
 One word for one fact, shared with JustGear: `no upgrade`, `your call`, `once usable`. US spelling
 (armor, gray in prose). No em dashes.
+
+## Auction value line
+
+`JustJunk AH value 39s`, `JustJunk AH value 1g 23s each`, `JustJunk AH value 49c (sold by vendors)`,
+with coin icons for the letters. Same tag, fit rule and money format as the decision line; white, as
+it is a fact and no verdict. It stands above the decision line and shows the price
+`MarketEngine.GetPrice` answers, so both lines rest on one number.
+
+- On `GameTooltip` and `ItemRefTooltip` through `TooltipDataProcessor`, so for any item, not only
+  bag items. Setting `merchant.showAuctionValue`: on by default on WoW Forever, off on Retail.
+- `each` for an item that stacks. One note at most: `sold by vendors` (Oribos Exchange's `days` 252),
+  else `old price` (`MarketEngine.IsPriceOld`, the price's own age; `GetValueState` is about what the
+  player could update, and says nil for an old price of an item a recent scan did not find).
+- No line for greys, for an item whose binding line is anything but Binds when equipped or used, or
+  without a price. Lines after a `NestedBlock` are those of the item a recipe makes and are not read.
+- It replaces Oribos Exchange's lines: from the first item tooltip on they are switched off with that
+  addon's public `OETooltip(false)`, and back on with the setting and at `PLAYER_LOGOUT`. Lines the
+  player switched off are left alone, and a call JustJunk did not make (`/oetooltip`) ends the
+  replacing for the session. That switch also covers battle pets (Retail), which get no line here.
+- Oribos Exchange saves the switch at logout, per character. It loads after JustJunk, so JustJunk's
+  handler should run first. If another addon made it load earlier, it would save "off" and stay off
+  until `/oetooltip on`. Not checked in game.
 
 ## Bank button and launcher
 
