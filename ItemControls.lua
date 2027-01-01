@@ -2,9 +2,9 @@
 -- ItemControls.lua - The JustJunk line on item tooltips
 --
 -- One line: what to do, why, then the vendor and the auction price of the stack.
---   Auction: worth more than vendoring        16c / 39s
---   Vendor: not worth auctioning               7c / 35c
---   Keep: food that gives a buff              20c / 2s
+--   Auction                16c / 39s
+--   Vendor not worth AH     1s / 80c
+--   Keep buff food         20c / 2s
 -- "Vendor" means JustJunk sells it. It stands in for the game's Sell Price line and for
 -- Oribos Exchange's lines. With Auction Value in Tooltips off only the left part shows, on
 -- bag items, and only when it is news: always for a sale, for a keep when its reason is not
@@ -18,29 +18,32 @@ JustJunk.ItemControls = {}
 
 local TooltipStyle = JustJunk.TooltipStyle
 
+-- Asks for a scan by itself, so UPDATE_VALUES_TEXT is not added to it.
+local NO_SCAN_TEXT = "no AH scan yet"
+
 -- Exact engine reasons: a short phrase, or false for none. A sale with no
 -- phrase shows the bare verdict; a keep with none shows no line.
 local REASON_TEXT = {
 	-- sell
-	["no AH value, safe to sell"] = "no auction value",
-	["not worth the AH trip"] = "not worth auctioning",
-	["too few to be worth a bag slot"] = "too few to be worth a bag slot",
-	["recipe already known"] = "you already know this recipe",
-	["manual sell override"] = "you marked it to sell",
-	["outgrown consumable"] = "you have outgrown it",
-	["soulbound item - auction value irrelevant"] = "can't be auctioned",
+	["no AH value, safe to sell"] = "no AH value",
+	["not worth the AH trip"] = "not worth AH",
+	["too few to be worth a bag slot"] = "too few",
+	["recipe already known"] = "already known",
+	["manual sell override"] = "marked to sell",
+	["outgrown consumable"] = "outgrown",
+	["soulbound item - auction value irrelevant"] = "soulbound",
 	["quest loot replacement"] = false,
 	-- keep
-	["non-grey item, unknown market value"] = "auction value unknown",
-	["AH value loading"] = "auction prices still loading",
-	["combat helper failed"] = "couldn't check it",
-	["decision failed"] = "couldn't check it",
-	["price source failed"] = "couldn't check it",
-	["no price source, auction value unknown"] = "no price addon to check it",
-	["grey selling disabled"] = "selling gray junk is off",
-	["unknown recipe"] = "you haven't learned this recipe",
-	["manually kept"] = "you marked it to keep",
-	["BoA/BoW item protected - other characters may need it"] = "your alts may need it",
+	["non-grey item, unknown market value"] = "unknown value",
+	["AH value loading"] = "prices loading",
+	["combat helper failed"] = "couldn't check",
+	["decision failed"] = "couldn't check",
+	["price source failed"] = "couldn't check",
+	["no price source, auction value unknown"] = "no price addon",
+	["grey selling disabled"] = "junk selling off",
+	["unknown recipe"] = "not learned",
+	["manually kept"] = "marked to keep",
+	["BoA/BoW item protected - other characters may need it"] = "for your alts",
 	["battle pet item"] = "collectible",
 	["toy collectible"] = "collectible",
 	["mount item should not be sold"] = "collectible",
@@ -48,21 +51,21 @@ local REASON_TEXT = {
 	["housing item should not be sold"] = "housing item",
 	["currency item"] = "currency",
 	["BoP crafting material should not be sold"] = "crafting material",
-	["made for your class"] = "made for your class",
-	["pet food"] = "food for your pet",
-	["poison ingredient"] = "used in your poisons",
-	["you can decipher this"] = "you can decipher it",
+	["made for your class"] = "for your class",
+	["pet food"] = "pet food",
+	["poison ingredient"] = "for poisons",
+	["you can decipher this"] = "decipherable",
 	["soulbound consumable"] = "soulbound consumable",
-	["pre-pull buff food"] = "food that gives a buff",
-	["pre-pull buff"] = "gives a buff before a fight",
-	["best healing item"] = "your best healing item",
-	["best of its type"] = "best of its type you carry",
+	["pre-pull buff food"] = "buff food",
+	["pre-pull buff"] = "buff item",
+	["best healing item"] = "healing item",
+	["best of its type"] = "best you have",
 	["unopened, may hold loot"] = "Open: may hold loot",
-	["no auction house scan yet"] = "scan the auction house first",
-	["recovery food"] = "food to restore health",
-	["recovery drink"] = "drink to restore mana",
-	["recovery bandage"] = "bandage for healing",
-	["disenchant for enchanting materials"] = "Disenchant: for its materials",
+	["no auction house scan yet"] = NO_SCAN_TEXT,
+	["recovery food"] = "recovery food",
+	["recovery drink"] = "recovery drink",
+	["recovery bandage"] = "bandage",
+	["disenchant for enchanting materials"] = "Disenchant: for materials",
 	-- keep: the game's own tooltip already says it
 	["refundable purchase"] = false,
 	["still tradeable with your group"] = false,
@@ -75,18 +78,18 @@ local REASON_TEXT = {
 -- Reasons carrying details (numbers, names): first match wins. A replacement may
 -- use the pattern's capture as %1.
 local REASON_PATTERNS = {
-	{ "^quality too high", "rarer than you allow to sell" },
-	{ "^(.+) selling disabled$", "%1 selling is off" },
-	{ "^crafting material %((.+)%)$", "material for %1" },
-	{ "^disenchant: Enchanting skill", "Disenchant: can raise your skill" },
-	{ "^tool for (.+)$", "tool for %1" },
+	{ "^quality too high", "above sell quality" },
+	{ "^(.+) selling disabled$", "%1 selling off" },
+	{ "^crafting material %((.+)%)$", "%1 material" },
+	{ "^disenchant: Enchanting skill", "Disenchant: for skill" },
+	{ "^tool for (.+)$", "%1 tool" },
 }
 
 -- "always kept: <why>". Legendary, key, bag, tabard and quest starters are
 -- left out: the game's tooltip already says so.
 local ALWAYS_KEPT_TEXT = {
-	["essential item"] = "essential item, never sold",
-	["class reagent"] = "reagent for class spells",
+	["essential item"] = "essential item",
+	["class reagent"] = "class reagent",
 	["fishing pole"] = "fishing gear",
 	["fishing gear"] = "fishing gear",
 }
@@ -95,16 +98,16 @@ local ALWAYS_KEPT_TEXT = {
 -- is worn and on gear scoring, so they are left to JustGear's line when it shows
 -- one and dropped in combat, when gear scoring waits.
 local GEAR_TEXT = {
-	["gear your class can never use"] = "your class can't use it",
-	["armor you can't wear yet"] = "you can't wear it yet",
-	["confirmed Forever gear-score non-upgrade"] = "not an upgrade for you",
-	["confirmed gear-score non-upgrade"] = "not an upgrade for you",
-	["within safety margin, not a Pawn upgrade"] = "not an upgrade for you",
-	["wrong armor type for class"] = "wrong armor type for you",
-	["Forever gear-score upgrade"] = "an upgrade for you",
-	["Forever gear-score upgrade once you can use it"] = "an upgrade once you can use it",
-	["gear-score upgrade"] = "an upgrade for you",
-	["gear-score upgrade once you can use it"] = "an upgrade once you can use it",
+	["gear your class can never use"] = "can't use",
+	["armor you can't wear yet"] = "can't use yet",
+	["confirmed Forever gear-score non-upgrade"] = "no upgrade",
+	["confirmed gear-score non-upgrade"] = "no upgrade",
+	["within safety margin, not a Pawn upgrade"] = "no upgrade",
+	["wrong armor type for class"] = "wrong armor type",
+	["Forever gear-score upgrade"] = "upgrade",
+	["Forever gear-score upgrade once you can use it"] = "upgrade later",
+	["gear-score upgrade"] = "upgrade",
+	["gear-score upgrade once you can use it"] = "upgrade later",
 	["upgrade scoring unavailable, keeping"] = false,
 	["upgrade scoring failed, keeping"] = false,
 	["upgrade scoring response invalid, keeping"] = false,
@@ -112,10 +115,10 @@ local GEAR_TEXT = {
 }
 
 local GEAR_PATTERNS = {
-	{ "^gear for your (.+) role$", "gear for your %1 role" },
+	{ "^gear for your (.+) role$", "%1 gear" },
 	-- Also the scorer-fallback form "<scorer reason>; below safety threshold (...)".
-	{ "below safety threshold", "item level too low" },
-	{ "^within safety margin %(", "close to your item level" },
+	{ "below safety threshold", "low item level" },
+	{ "^within safety margin %(", "near your item level" },
 }
 
 -- Gear-scorer reasons behind "upgrade score unknown" that are no call for the
@@ -140,7 +143,7 @@ local NOT_YOUR_CALL = {
 }
 
 -- Added to a line whose verdict rested on an auction value that is missing or old.
-local UPDATE_VALUES_TEXT = "scan for new prices"
+local UPDATE_VALUES_TEXT = "rescan AH"
 
 -- Answers given before the item was looked at.
 local NOT_JUDGED = { ["empty slot"] = true, ["locked slot"] = true, ["item info unavailable"] = true }
@@ -182,14 +185,15 @@ local function Amount(gold, silver, copper)
 end
 
 -- What auctioning gains over vendoring, after costs, "each" for a stack judged per item.
-local WORTH_AUCTIONING = "Auction: worth more than vendoring"
+-- With the auction price on the line, or no readable amount, the action says it all.
+local WORTH_AUCTIONING = "Auction:"
 local function AuctionGain(reason)
 	if not reason:find("^worth more on AH") then return nil end
 	local profit, each = reason:match(", ([^,]-) profit( ?e?a?c?h?) after costs%)$")
 	local amount = profit and Amount(tonumber(profit:match("(%d+)g")), tonumber(profit:match("(%d+)s")),
 		tonumber(profit:match("(%d+)c")))
 	if not amount then return WORTH_AUCTIONING end
-	return "Auction: gains " .. amount .. (each == " each" and " each" or "")
+	return "Auction: +" .. amount .. (each == " each" and " each" or "")
 end
 
 -- The short reason (or false for none) and whether it comes from the gear rules.
@@ -203,7 +207,7 @@ local function Classify(reason)
 	local unknown = reason:match("^upgrade score unknown, keeping: (.+)$")
 	if unknown then
 		if NOT_YOUR_CALL[unknown] then return false, true end
-		return "can't be scored, your call", true
+		return "your call", true
 	end
 	text = MatchPatterns(GEAR_PATTERNS, reason)
 	if text then return text, true end
@@ -250,7 +254,7 @@ local function Decision(tooltip, bag, slot, combined, auctionShown)
 	if shouldSell and JustJunk.ConfigModule.Get("merchant", "enabled") == false then return nil end
 	local quality = data and data.quality
 	if shouldSell and (GREY_SALE[reason] or (not IsSecret(quality) and quality == 0)) then
-		if combined then return "Vendor: junk", "sell" end
+		if combined then return "Vendor junk", "sell" end
 		return nil
 	end
 	local text, gear = Classify(reason)
@@ -271,20 +275,19 @@ local function Decision(tooltip, bag, slot, combined, auctionShown)
 	if text and auctionShown and AuctionGain(reason) then text = WORTH_AUCTIONING end
 	local action = shouldSell and "Vendor" or "Keep"
 	if text then
-		-- A phrase that starts with an action of its own ("Disenchant: for its materials").
-		local own, rest = text:match("^(%u%l+): (.+)$")
-		if own then action, text = own, rest end
+		-- A phrase that starts with an action of its own ("Disenchant: for materials", "Auction:").
+		local own, rest = text:match("^(%u%l+): ?(.*)$")
+		if own then
+			action = own
+			text = rest ~= "" and rest
+		end
 	end
 	local quals = { text or nil }
 	-- Under pcall like the decision: a failed lookup must not cost the line itself.
 	local staleOk, stale = pcall(JustJunk.ItemEngine.GetStaleAuctionValue, source, data)
-	if staleOk and stale then
-		-- The note is the part the player can act on: where reason and note
-		-- together pass the fit limit, the note stays and the reason goes.
-		if text and #TooltipStyle.Fit(action, { text, UPDATE_VALUES_TEXT }) == #TooltipStyle.Fit(action, quals) then
-			quals = {}
-		end
-		quals[#quals + 1] = UPDATE_VALUES_TEXT
+	if staleOk and stale and text ~= NO_SCAN_TEXT then
+		-- Bracketed after a bare action, so the two don't read as one phrase.
+		quals[#quals + 1] = text and UPDATE_VALUES_TEXT or "(" .. UPDATE_VALUES_TEXT .. ")"
 	end
 	return TooltipStyle.Fit(action, quals), shouldSell and "sell" or "keep"
 end
@@ -295,8 +298,8 @@ function JustJunk.ItemControls.AppendDecisionTooltip(tooltip, bag, slot)
 	local body, hexKey = Decision(tooltip, bag, slot, false, false)
 	if not body then return end
 	local r, g, b = TooltipStyle.RGB(hexKey)
-	-- Wrapped as a safety net: a long profession name would otherwise widen the tooltip.
-	tooltip:AddLine(TooltipStyle.Line(body, hexKey), r, g, b, true)
+	-- Never wrapped: it is one line, and the tooltip widens for a long one.
+	tooltip:AddLine(TooltipStyle.Decision(body, hexKey), r, g, b)
 	tooltip.justJunkDecisionShown = true
 	tooltip:Show()
 end
@@ -396,7 +399,7 @@ local function PriceColumn(vendor, auction, isOld)
 	return TooltipStyle.Line(PriceText(vendor) .. " / ", "dim") .. TooltipStyle.Line(auctionText, "keep"), "Vendor / auction"
 end
 
--- The line's left text, colour key and right text; nothing when there is neither price nor decision.
+-- The line's left and right text; nothing when there is neither price nor decision.
 local function PriceLine(tooltip, data, sellPrice)
 	local _, link = TooltipUtil.GetDisplayedItem(tooltip)
 	if IsSecret(link) or type(link) ~= "string" then error("no readable item link") end
@@ -424,7 +427,7 @@ local function PriceLine(tooltip, data, sellPrice)
 
 	local right, label = PriceColumn(vendor, auction, isOld)
 	local body, hexKey = Decision(tooltip, bag, slot, true, auction ~= nil)
-	return body or label, hexKey or "keep", right
+	return body and TooltipStyle.Decision(body, hexKey) or (label and TooltipStyle.Line(label, "dim")), right
 end
 
 local function AppendPriceLine(tooltip, data)
@@ -434,7 +437,7 @@ local function AppendPriceLine(tooltip, data)
 	local wanted = ShowsAuctionValue()
 	SyncOribosLines(wanted)
 	if not wanted or sellPrice == false then return end
-	local ok, left, hexKey, right = pcall(PriceLine, tooltip, data, sellPrice)
+	local ok, left, right = pcall(PriceLine, tooltip, data, sellPrice)
 	if not ok then
 		JustJunk.Utils.Debug("Tooltip", "Price line failed: " .. tostring(left))
 		-- The game's own line, as it would have drawn it.
@@ -442,11 +445,11 @@ local function AppendPriceLine(tooltip, data)
 		return
 	end
 	if left then
-		local r, g, b = TooltipStyle.RGB(hexKey)
+		-- Never wrapped: beside the prices a wrapped text breaks into several lines.
 		if right then
-			tooltip:AddDoubleLine(TooltipStyle.Line(left, hexKey), right, r, g, b, 1, 1, 1, true)
+			tooltip:AddDoubleLine(left, right, 1, 1, 1, 1, 1, 1)
 		else
-			tooltip:AddLine(TooltipStyle.Line(left, hexKey), r, g, b, true)
+			tooltip:AddLine(left, 1, 1, 1)
 		end
 	end
 	tooltip.justJunkDecisionShown = true

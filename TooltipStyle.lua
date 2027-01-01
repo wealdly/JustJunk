@@ -1,9 +1,9 @@
 ----------------------------------------------------------------------
 -- TooltipStyle.lua - How the JustJunk line looks on an item tooltip
 --
---   Vendor: not worth auctioning
---   Keep: material for Tailoring
--- The action, a colon, then the reason, in the colour of the verdict.
+--   Vendor not worth AH
+--   Keep Tailoring material
+-- The action in the colour of the verdict, then a short reason in gray.
 -- Documentation/TOOLTIP_STYLE.md has the rules.
 ----------------------------------------------------------------------
 
@@ -15,12 +15,12 @@ JustJunk.TooltipStyle = TooltipStyle
 TooltipStyle.HEX = {
 	sell = "ff6666", -- JustJunk will sell it
 	keep = "ffffff", -- anything else
-	dim = "9d9d9d",  -- the lower of two prices
+	dim = "9d9d9d",  -- the reason, and the lower of two prices
 }
 
 -- The left text never goes past this: a tooltip is as wide as its
--- longest line. Lines are still added wrapped in case a long name gets past it.
-TooltipStyle.MAX_TEXT = 50
+-- longest line, and the line is never wrapped.
+TooltipStyle.MAX_TEXT = 36
 
 -- The game's own coin art, sized to the text, in place of g, s and c.
 TooltipStyle.COIN = {
@@ -47,12 +47,12 @@ function TooltipStyle.Width(text)
 	return #(text:gsub("|A.-|a", "x"):gsub("|T.-|t", "x"))
 end
 
--- "Action: q1, q2". The first qualifier always stays (it is the reason the
+-- "Action q1, q2". The first qualifier always stays (it is the reason the
 -- line exists); each later one only while the text still fits.
 function TooltipStyle.Fit(action, quals)
 	local text = action
 	for i, qual in ipairs(quals or {}) do
-		local try = text .. (i == 1 and ": " or ", ") .. qual
+		local try = text .. (i == 1 and " " or ", ") .. qual
 		if i > 1 and TooltipStyle.Width(try) > TooltipStyle.MAX_TEXT then break end
 		text = try
 	end
@@ -68,4 +68,11 @@ end
 -- The text in its colour.
 function TooltipStyle.Line(body, hexKey)
 	return "|cff" .. (TooltipStyle.HEX[hexKey] or TooltipStyle.HEX.keep) .. body .. "|r"
+end
+
+-- What Fit returned: the action (its first word) in its colour, the rest in gray.
+function TooltipStyle.Decision(text, hexKey)
+	local action, reason = text:match("^(%S+) (.+)$")
+	if not action then return TooltipStyle.Line(text, hexKey) end
+	return TooltipStyle.Line(action, hexKey) .. " " .. TooltipStyle.Line(reason, "dim")
 end

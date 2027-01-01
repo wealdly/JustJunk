@@ -1329,9 +1329,16 @@ tests["manual overrides switch lists and reject unreadable or invalid items"] = 
 	assert(not e.jj.ConfigModule.SetItemOverride("junk", math.huge))
 end
 
--- Tooltip lines: the action, then why, in the colour of the verdict (see Documentation/TOOLTIP_STYLE.md).
-local function SellLine(text) return "|cffff6666" .. text .. "|r" end
-local function KeepLine(text) return "|cffffffff" .. text .. "|r" end
+-- Tooltip lines: the action, then why, in gray after it (see Documentation/TOOLTIP_STYLE.md).
+local ACTIONS = { Vendor = true, Auction = true, Disenchant = true, Open = true, Keep = true }
+local function DimText(text) return "|cff9d9d9d" .. text .. "|r" end
+local function ColoredLine(hex, text)
+	local action, reason = text:match("^(%u%l+) (.+)$")
+	if not ACTIONS[action] then return "|cff" .. hex .. text .. "|r" end
+	return "|cff" .. hex .. action .. "|r " .. DimText(reason)
+end
+local function SellLine(text) return ColoredLine("ff6666", text) end
+local function KeepLine(text) return ColoredLine("ffffff", text) end
 
 local function NewTooltip(e)
 	local tip = { lines = {}, args = {}, scripts = {} }
@@ -1380,17 +1387,17 @@ tests["decision tooltips are one styled line"] = function()
 		assert(#tip.lines == 0, "a grey JustJunk sells adds nothing: " .. table.concat(tip.lines, " | "))
 		e.jj.ConfigModule.SetItemOverride("keep", "101")
 		tip:SetBagItem(0, 1)
-		assert(tip.lines[1] == KeepLine("Keep: you marked it to keep"), tip.lines[1])
+		assert(tip.lines[1] == KeepLine("Keep marked to keep"), tip.lines[1])
 		e.jj.ItemControls.AppendDecisionTooltip(tip, 0, 1)
 		assert(#tip.lines == 1, "no duplicate tooltip lines")
 		-- A priced white stack: the verdict only, never the stack's AH value.
 		e.Put(0, 2, 102, 10, 3, 1, 20, 100)
 		e.jj.ConfigModule.SetItemOverride("junk", "102")
 		tip:SetBagItem(0, 2)
-		assert(#tip.lines == 1 and tip.lines[1] == SellLine("Vendor: you marked it to sell"), tip.lines[1])
+		assert(#tip.lines == 1 and tip.lines[1] == SellLine("Vendor marked to sell"), tip.lines[1])
 		local args = tip.args[1]
 		assert(math.abs(args[1] - 1) < 1e-6 and math.abs(args[2] - 0x66 / 255) < 1e-6
-			and math.abs(args[3] - 0x66 / 255) < 1e-6 and args[4] == true, "light red, wrapped")
+			and math.abs(args[3] - 0x66 / 255) < 1e-6 and not args[4], "light red, never wrapped")
 		local tooltipOption = e.jj.ConfigUI.CreateGeneralOptions().args.interface.args.showDecisionTooltips
 		tooltipOption.set({}, false)
 		assert(tooltipOption and tooltipOption.get() == false, "the toggle is a visible sibling of bag markers")
@@ -1398,7 +1405,7 @@ tests["decision tooltips are one styled line"] = function()
 		assert(#tip.lines == 0)
 		tooltipOption.set({}, true)
 		tip:SetBagItem(0, 1)
-		assert(tooltipOption.get() and tip.lines[1] == KeepLine("Keep: you marked it to keep"))
+		assert(tooltipOption.get() and tip.lines[1] == KeepLine("Keep marked to keep"))
 		e.forbidden = true
 		tip:SetBagItem(0, 1)
 		assert(#tip.lines == 0)
@@ -1425,6 +1432,7 @@ local function PriceTooltipEnvironment()
 	market.IsPriceOld = function(_, source) assert(source == "oribos") return t.isOld end
 	market.IsSoldByVendors = function() return t.vendors end
 	e.jj.ItemEngine.GetBagSlotDecision = function() return t.sell, t.reason, nil, { itemLink = t.link, quality = t.quality } end
+	e.jj.ItemEngine.GetStaleAuctionValue = function() return t.stale end
 	function t.Prepare(tooltip)
 		function tooltip:IsTooltipType(kind) return t.type == kind end
 		function tooltip:GetPrimaryTooltipInfo() return t.info end
@@ -1453,7 +1461,6 @@ local function PriceTooltipEnvironment()
 	return e, tip, t
 end
 local function Sells(price) return { type = 11, price = price } end
-local function DimText(text) return "|cff9d9d9d" .. text .. "|r" end
 
 tests["one tooltip line says what to do, why, and the vendor and auction price"] = function()
 	local e, tip, t = PriceTooltipEnvironment()
@@ -1464,64 +1471,67 @@ tests["one tooltip line says what to do, why, and the vendor and auction price"]
 	end
 	-- The hammer: the amount is on the right, so the reason does not repeat it.
 	t.sell, t.reason = false, "worth more on AH (oribos: 39s 99c, 37s 73c profit after costs)"
-	Check(KeepLine("Auction: worth more than vendoring") .. " | " .. DimText("16" .. coin.c .. " / ") .. KeepLine("39" .. coin.s),
+	Check(KeepLine("Auction") .. " | " .. DimText("16" .. coin.c .. " / ") .. KeepLine("39" .. coin.s),
 		{ Sells(16) }, true)
-	assert(tip.args[1][7] == true, "the left text wraps")
+	assert(#tip.args[1] == 6, "never wrapped: wrapped text breaks the line beside the prices")
 	-- Twenty fish: the game's price is for the stack, and so is the auction price.
 	t.reason, t.unit, t.price = "pre-pull buff food", 1, 10
-	Check(KeepLine("Keep: food that gives a buff") .. " | " .. DimText("20" .. coin.c .. " / ") .. KeepLine("2" .. coin.s),
+	Check(KeepLine("Keep buff food") .. " | " .. DimText("20" .. coin.c .. " / ") .. KeepLine("2" .. coin.s),
 		{ Sells(20) }, true)
 	-- The vendor pays more: that price is the bright one.
 	t.sell, t.reason, t.unit, t.price = true, "not worth the AH trip", 192, 100
-	Check(SellLine("Vendor: not worth auctioning") .. " | " .. KeepLine("1" .. coin.s .. " 92" .. coin.c) .. DimText(" / 1" .. coin.s),
+	Check(SellLine("Vendor not worth AH") .. " | " .. KeepLine("1" .. coin.s .. " 92" .. coin.c) .. DimText(" / 1" .. coin.s),
 		{ Sells(192) }, true)
 	-- Nothing to compare with: sold by vendors, bound, grey, no price.
 	t.sell, t.reason, t.unit, t.price, t.vendors = false, "always kept: essential item", 2, 49, true
-	local vendorOnly = KeepLine("Keep: essential item, never sold") .. " | " .. KeepLine("2" .. coin.c)
+	local vendorOnly = KeepLine("Keep essential item") .. " | " .. KeepLine("2" .. coin.c)
 	Check(vendorOnly, { Sells(2) }, true)
 	t.vendors = false
 	Check(vendorOnly, { { type = 20, bonding = 3 }, Sells(2) }, true)
 	t.price = 0
 	Check(vendorOnly, { Sells(2) }, true)
 	t.sell, t.reason, t.quality, t.price = true, "grey item, safe to sell", 0, 5000
-	Check(SellLine("Vendor: junk") .. " | " .. KeepLine("2" .. coin.c), { Sells(2) }, true)
+	Check(SellLine("Vendor junk") .. " | " .. KeepLine("2" .. coin.c), { Sells(2) }, true)
 	-- A keep that is no news still gets its action, and an action of its own replaces "Keep".
 	t.sell, t.quality, t.price, t.reason = false, 1, 0, "equipment set item"
 	Check(KeepLine("Keep") .. " | " .. KeepLine("2" .. coin.c), { Sells(2) }, true)
 	t.reason = "disenchant for enchanting materials"
-	Check(KeepLine("Disenchant: for its materials") .. " | " .. KeepLine("2" .. coin.c), { Sells(2) }, true)
+	Check(KeepLine("Disenchant for materials") .. " | " .. KeepLine("2" .. coin.c), { Sells(2) }, true)
 	t.reason = "unopened, may hold loot"
-	Check(KeepLine("Open: may hold loot"), {}, true)
+	Check(KeepLine("Open may hold loot"), {}, true)
+	t.reason = "worth more on AH (oribos: 11s 0c, 10s 0c profit after costs)"
 	-- Outside the bags there is no decision: the words name the prices.
 	t.price, t.unit = 1100, 85
-	Check(KeepLine("Vendor / auction") .. " | " .. DimText("85" .. coin.c .. " / ") .. KeepLine("11" .. coin.s), { Sells(85) })
+	Check(DimText("Vendor / auction") .. " | " .. DimText("85" .. coin.c .. " / ") .. KeepLine("11" .. coin.s), { Sells(85) })
 	t.isOld = true
-	Check(KeepLine("Vendor / auction") .. " | " .. DimText("85" .. coin.c .. " / ") .. KeepLine("11" .. coin.s .. "?"), { Sells(85) })
-	t.isOld, t.unit = false, 0
-	Check(KeepLine("Vendor / auction") .. " | " .. DimText("- / ") .. KeepLine("11" .. coin.s), {})
+	Check(DimText("Vendor / auction") .. " | " .. DimText("85" .. coin.c .. " / ") .. KeepLine("11" .. coin.s .. "?"), { Sells(85) })
+	t.stale = true
+	Check(KeepLine("Auction (rescan AH)") .. " | " .. DimText("85" .. coin.c .. " / ") .. KeepLine("11" .. coin.s .. "?"), { Sells(85) }, true)
+	t.stale, t.isOld, t.unit = false, false, 0
+	Check(DimText("Vendor / auction") .. " | " .. DimText("- / ") .. KeepLine("11" .. coin.s), {})
 	t.price, t.unit = 0, 85
-	Check(KeepLine("Vendor price") .. " | " .. KeepLine("85" .. coin.c), { Sells(85) })
+	Check(DimText("Vendor price") .. " | " .. KeepLine("85" .. coin.c), { Sells(85) })
 	Check(nil, {})
 	-- No vendor price to tell the stack by: the bag slot does.
 	t.price, t.unit, t.reason = 100, 0, "currency item"
 	e.Put(0, 1, 500, 0, 5, 1, 20)
-	Check(KeepLine("Keep: currency") .. " | " .. DimText("- / ") .. KeepLine("5" .. coin.s), {}, true)
+	Check(KeepLine("Keep currency") .. " | " .. DimText("- / ") .. KeepLine("5" .. coin.s), {}, true)
 	-- A recipe goes on with the lines of the item it makes: not its binding, and its own price comes last.
 	t.price, t.unit = 5000, 300
-	Check(KeepLine("Vendor / auction") .. " | " .. DimText("3" .. coin.s .. " / ") .. KeepLine("50" .. coin.s),
+	Check(DimText("Vendor / auction") .. " | " .. DimText("3" .. coin.s .. " / ") .. KeepLine("50" .. coin.s),
 		{ { type = 19 }, { type = 20, bonding = 6 }, Sells(40), Sells(300) })
 	-- The game leaves its line off some tooltips outside the bags: that is no "vendors don't buy it".
 	t.price, t.unit = 1100, 85
-	Check(KeepLine("Vendor / auction") .. " | " .. DimText("85" .. coin.c .. " / ") .. KeepLine("11" .. coin.s), {})
+	Check(DimText("Vendor / auction") .. " | " .. DimText("85" .. coin.c .. " / ") .. KeepLine("11" .. coin.s), {})
 	-- A slot JustJunk could not judge has no action.
 	t.price, t.unit = 0, 2
 	for _, reason in ipairs({ "locked slot", "item info unavailable" }) do
 		t.reason = reason
-		Check(KeepLine("Vendor price") .. " | " .. KeepLine("2" .. coin.c), { Sells(2) }, true)
+		Check(DimText("Vendor price") .. " | " .. KeepLine("2" .. coin.c), { Sells(2) }, true)
 	end
 	-- With decisions off the prices still show.
 	e.jj.ConfigModule.Set("merchant", "showDecisionTooltips", false)
-	Check(KeepLine("Vendor price") .. " | " .. KeepLine("85" .. coin.c), { { type = 20, bonding = 3 }, Sells(85) }, true)
+	Check(DimText("Vendor price") .. " | " .. KeepLine("85" .. coin.c), { { type = 20, bonding = 3 }, Sells(85) }, true)
 end
 
 tests["the game's Sell Price line stays wherever the JustJunk line does not stand in for it"] = function()
@@ -1628,14 +1638,14 @@ tests["decision tooltip style pins the palette and the fit rule"] = function()
 	local e = TooltipEnvironment(true)
 	local style = e.jj.TooltipStyle
 	assert(style.HEX.sell == "ff6666" and style.HEX.keep == "ffffff" and style.HEX.dim == "9d9d9d")
-	assert(style.MAX_TEXT == 50)
-	assert(style.Line("Vendor: junk", "sell") == SellLine("Vendor: junk"))
-	assert(style.Line("Keep: currency", "keep") == KeepLine("Keep: currency"))
+	assert(style.MAX_TEXT == 36)
+	assert(style.Decision("Vendor junk", "sell") == SellLine("Vendor junk"))
+	assert(style.Decision("Keep currency", "keep") == KeepLine("Keep currency"))
 	assert(style.Fit("Keep", {}) == "Keep")
 	-- The first qualifier always stays; a later one only while the text fits.
-	assert(style.Fit("Keep", { "a reason", "another reason" }) == "Keep: a reason, another reason")
+	assert(style.Fit("Keep", { "a reason", "another reason" }) == "Keep a reason, another reason")
 	local long = string.rep("x", 60)
-	assert(style.Fit("Keep", { long, "more" }) == "Keep: " .. long, "a second qualifier that doesn't fit is dropped")
+	assert(style.Fit("Keep", { long, "more" }) == "Keep " .. long, "a second qualifier that doesn't fit is dropped")
 end
 
 tests["decision tooltips shorten engine reasons and drop the ones that add nothing"] = function()
@@ -1646,44 +1656,44 @@ tests["decision tooltips shorten engine reasons and drop the ones that add nothi
 	local short = e.jj.ItemControls.ShortReason
 	local cases = {
 		-- sell
-		["not worth the AH trip"] = "not worth auctioning",
-		["no AH value, safe to sell"] = "no auction value",
-		["recipe already known"] = "you already know this recipe",
-		["manual sell override"] = "you marked it to sell",
-		["gear your class can never use"] = "your class can't use it",
-		["armor you can't wear yet"] = "you can't wear it yet",
-		["confirmed Forever gear-score non-upgrade"] = "not an upgrade for you",
-		["confirmed gear-score non-upgrade"] = "not an upgrade for you",
-		["gear for your Tank role"] = "gear for your Tank role",
-		["gear for your Ranged and melee role"] = "gear for your Ranged and melee role",
-		["within safety margin, not a Pawn upgrade"] = "not an upgrade for you",
-		["wrong armor type for class"] = "wrong armor type for you",
-		["below safety threshold (ilvl 10 <= 20)"] = "item level too low",
-		["off-role primary stats not evaluated; below safety threshold (ilvl 10 <= 20)"] = "item level too low",
-		["soulbound item - auction value irrelevant"] = "can't be auctioned",
+		["not worth the AH trip"] = "not worth AH",
+		["no AH value, safe to sell"] = "no AH value",
+		["recipe already known"] = "already known",
+		["manual sell override"] = "marked to sell",
+		["gear your class can never use"] = "can't use",
+		["armor you can't wear yet"] = "can't use yet",
+		["confirmed Forever gear-score non-upgrade"] = "no upgrade",
+		["confirmed gear-score non-upgrade"] = "no upgrade",
+		["gear for your Tank role"] = "Tank gear",
+		["gear for your Ranged and melee role"] = "Ranged and melee gear",
+		["within safety margin, not a Pawn upgrade"] = "no upgrade",
+		["wrong armor type for class"] = "wrong armor type",
+		["below safety threshold (ilvl 10 <= 20)"] = "low item level",
+		["off-role primary stats not evaluated; below safety threshold (ilvl 10 <= 20)"] = "low item level",
+		["soulbound item - auction value irrelevant"] = "soulbound",
 		["grey item, safe to sell"] = false,
 		["grey junk"] = false,
 		-- keep: value, settings, protection
-		["non-grey item, unknown market value"] = "auction value unknown",
-		["AH value loading"] = "auction prices still loading",
-		["no price source, auction value unknown"] = "no price addon to check it",
-		["worth more on AH (TSM: 1g 0s 0c, 50s 0c profit after costs)"] = "Auction: gains 50|A:coin-silver:0:0:2:0|a",
-		["worth more on AH (auctionator: 300g 0s 0c/stack, 212g 40s 7c profit after costs)"] = "Auction: gains 212|A:coin-gold:0:0:2:0|a",
-		["worth more on AH (auctionator: 20g 0s 0c, 12g 40s 7c profit after costs)"] = "Auction: gains 12|A:coin-gold:0:0:2:0|a 40|A:coin-silver:0:0:2:0|a",
-		["worth more on AH (auctionator: 20g 0s 0c, 3g 0s 7c profit after costs)"] = "Auction: gains 3|A:coin-gold:0:0:2:0|a",
-		["worth more on AH (auctionator: 9c, 7c profit after costs)"] = "Auction: gains 7|A:coin-copper:0:0:2:0|a",
-		["worth more on AH (somewhere, somehow)"] = "Auction: worth more than vendoring",
-		["worth more on AH (auctionator: 200g 0s 0c, 99g 99s 99c profit after costs)"] = "Auction: gains 99|A:coin-gold:0:0:2:0|a 99|A:coin-silver:0:0:2:0|a",
-		["worth more on AH (auctionator: 200g 0s 0c, 100g 99s 0c profit after costs)"] = "Auction: gains 100|A:coin-gold:0:0:2:0|a",
-		["worth more on AH (auctionator: 1c, 0c profit after costs)"] = "Auction: worth more than vendoring",
-		["quality too high (Rare > Uncommon)"] = "rarer than you allow to sell",
-		["gear selling disabled"] = "gear selling is off",
-		["consumable selling disabled"] = "consumable selling is off",
-		["trade good selling disabled"] = "trade good selling is off",
-		["recipe selling disabled"] = "recipe selling is off",
-		["grey selling disabled"] = "selling gray junk is off",
-		["unknown recipe"] = "you haven't learned this recipe",
-		["manually kept"] = "you marked it to keep",
+		["non-grey item, unknown market value"] = "unknown value",
+		["AH value loading"] = "prices loading",
+		["no price source, auction value unknown"] = "no price addon",
+		["worth more on AH (TSM: 1g 0s 0c, 50s 0c profit after costs)"] = "Auction: +50|A:coin-silver:0:0:2:0|a",
+		["worth more on AH (auctionator: 300g 0s 0c/stack, 212g 40s 7c profit after costs)"] = "Auction: +212|A:coin-gold:0:0:2:0|a",
+		["worth more on AH (auctionator: 20g 0s 0c, 12g 40s 7c profit after costs)"] = "Auction: +12|A:coin-gold:0:0:2:0|a 40|A:coin-silver:0:0:2:0|a",
+		["worth more on AH (auctionator: 20g 0s 0c, 3g 0s 7c profit after costs)"] = "Auction: +3|A:coin-gold:0:0:2:0|a",
+		["worth more on AH (auctionator: 9c, 7c profit after costs)"] = "Auction: +7|A:coin-copper:0:0:2:0|a",
+		["worth more on AH (somewhere, somehow)"] = "Auction:",
+		["worth more on AH (auctionator: 200g 0s 0c, 99g 99s 99c profit after costs)"] = "Auction: +99|A:coin-gold:0:0:2:0|a 99|A:coin-silver:0:0:2:0|a",
+		["worth more on AH (auctionator: 200g 0s 0c, 100g 99s 0c profit after costs)"] = "Auction: +100|A:coin-gold:0:0:2:0|a",
+		["worth more on AH (auctionator: 1c, 0c profit after costs)"] = "Auction:",
+		["quality too high (Rare > Uncommon)"] = "above sell quality",
+		["gear selling disabled"] = "gear selling off",
+		["consumable selling disabled"] = "consumable selling off",
+		["trade good selling disabled"] = "trade good selling off",
+		["recipe selling disabled"] = "recipe selling off",
+		["grey selling disabled"] = "junk selling off",
+		["unknown recipe"] = "not learned",
+		["manually kept"] = "marked to keep",
 		["battle pet item"] = "collectible",
 		["toy collectible"] = "collectible",
 		["mount item should not be sold"] = "collectible",
@@ -1691,31 +1701,31 @@ tests["decision tooltips shorten engine reasons and drop the ones that add nothi
 		["housing item should not be sold"] = "housing item",
 		["currency item"] = "currency",
 		["BoP crafting material should not be sold"] = "crafting material",
-		["made for your class"] = "made for your class",
-		["you can decipher this"] = "you can decipher it",
+		["made for your class"] = "for your class",
+		["you can decipher this"] = "decipherable",
 		["soulbound consumable"] = "soulbound consumable",
-		["pre-pull buff food"] = "food that gives a buff",
-		["pre-pull buff"] = "gives a buff before a fight",
-		["best healing item"] = "your best healing item",
-		["recovery food"] = "food to restore health",
-		["recovery drink"] = "drink to restore mana",
-		["recovery bandage"] = "bandage for healing",
-		["crafting material (Tailoring)"] = "material for Tailoring",
-		["disenchant for enchanting materials"] = "Disenchant: for its materials",
-		["disenchant: Enchanting skill (10/75)"] = "Disenchant: can raise your skill",
+		["pre-pull buff food"] = "buff food",
+		["pre-pull buff"] = "buff item",
+		["best healing item"] = "healing item",
+		["recovery food"] = "recovery food",
+		["recovery drink"] = "recovery drink",
+		["recovery bandage"] = "bandage",
+		["crafting material (Tailoring)"] = "Tailoring material",
+		["disenchant for enchanting materials"] = "Disenchant: for materials",
+		["disenchant: Enchanting skill (10/75)"] = "Disenchant: for skill",
 		["always kept: fishing pole"] = "fishing gear",
 		["always kept: fishing gear"] = "fishing gear",
-		["always kept: class reagent"] = "reagent for class spells",
-		["always kept: essential item"] = "essential item, never sold",
-		["BoA/BoW item protected - other characters may need it"] = "your alts may need it",
-		["tool for Cooking"] = "tool for Cooking",
+		["always kept: class reagent"] = "class reagent",
+		["always kept: essential item"] = "essential item",
+		["BoA/BoW item protected - other characters may need it"] = "for your alts",
+		["tool for Cooking"] = "Cooking tool",
 		-- keep: gear
-		["Forever gear-score upgrade"] = "an upgrade for you",
-		["Forever gear-score upgrade once you can use it"] = "an upgrade once you can use it",
-		["gear-score upgrade"] = "an upgrade for you",
-		["gear-score upgrade once you can use it"] = "an upgrade once you can use it",
-		["upgrade score unknown, keeping: trinket effects not evaluated"] = "can't be scored, your call",
-		["within safety margin (ilvl 150 > 90)"] = "close to your item level",
+		["Forever gear-score upgrade"] = "upgrade",
+		["Forever gear-score upgrade once you can use it"] = "upgrade later",
+		["gear-score upgrade"] = "upgrade",
+		["gear-score upgrade once you can use it"] = "upgrade later",
+		["upgrade score unknown, keeping: trinket effects not evaluated"] = "your call",
+		["within safety margin (ilvl 150 > 90)"] = "near your item level",
 		["upgrade score unknown, keeping: scoring deferred during combat"] = false,
 		["upgrade score unknown, keeping: item data unavailable"] = false,
 		["upgrade score unknown, keeping: stat data unavailable"] = false,
@@ -1746,7 +1756,8 @@ tests["decision tooltips shorten engine reasons and drop the ones that add nothi
 			assert(got == nil, reason .. " -> " .. tostring(got))
 		else
 			assert(got == expected, reason .. " -> " .. tostring(got))
-			assert(e.jj.TooltipStyle.Width(got:find("^%u%l+: ") and got or "Vendor: " .. got) <= 50, got .. " fits")
+			local body = got:find("^%u%l+: ?") and got:gsub(": ?", " ", 1) or "Vendor " .. got
+			assert(e.jj.TooltipStyle.Width(body) <= 36, got .. " fits")
 		end
 	end
 end
@@ -1756,11 +1767,11 @@ tests["decision tooltips hide keeps that say nothing and show every sale"] = fun
 	assert(LineFor(e, tip, false, "item level unknown, keeping") == nil, "bare keep")
 	assert(LineFor(e, tip, false, "always kept: tabard") == nil, "the game already says it")
 	assert(LineFor(e, tip, false, "refundable purchase") == nil, "the game already says it")
-	assert(LineFor(e, tip, false, "tool for Cooking") == KeepLine("Keep: tool for Cooking"))
-	assert(LineFor(e, tip, true, "soulbound item - auction value irrelevant") == SellLine("Vendor: can't be auctioned"))
+	assert(LineFor(e, tip, false, "tool for Cooking") == KeepLine("Keep Cooking tool"))
+	assert(LineFor(e, tip, true, "soulbound item - auction value irrelevant") == SellLine("Vendor soulbound"))
 	assert(LineFor(e, tip, true, "quest loot replacement") == SellLine("Vendor"), "a sale always shows")
 	assert(LineFor(e, tip, true, "manual sell override", 0) == nil, "a grey sale adds nothing")
-	assert(LineFor(e, tip, false, "manually kept", 0) == KeepLine("Keep: you marked it to keep"), "a kept grey still says so")
+	assert(LineFor(e, tip, false, "manually kept", 0) == KeepLine("Keep marked to keep"), "a kept grey still says so")
 	e.jj.ItemEngine.GetBagSlotDecision = function() error("boom") end
 	tip:SetBagItem(0, 1)
 	assert(#tip.lines == 0, "an internal error adds nothing")
@@ -1771,11 +1782,11 @@ tests["decision tooltips leave gear to JustGear's line when it shows one"] = fun
 	-- No JustGear, or one from before TooltipVerdict: JustJunk says why on its own.
 	for _, justGear in ipairs({ false, {}, { API = { version = 1 } }, { API = { TooltipVerdict = "nope" } } }) do
 		e.JustGear = justGear or nil
-		assert(LineFor(e, tip, true, "confirmed Forever gear-score non-upgrade") == SellLine("Vendor: not an upgrade for you"))
+		assert(LineFor(e, tip, true, "confirmed Forever gear-score non-upgrade") == SellLine("Vendor no upgrade"))
 		assert(LineFor(e, tip, false, "upgrade score unknown, keeping: trinket effects not evaluated")
-			== KeepLine("Keep: can't be scored, your call"))
-		assert(LineFor(e, tip, false, "within safety margin (ilvl 150 > 90)") == KeepLine("Keep: close to your item level"))
-		assert(LineFor(e, tip, false, "Forever gear-score upgrade") == KeepLine("Keep: an upgrade for you"))
+			== KeepLine("Keep your call"))
+		assert(LineFor(e, tip, false, "within safety margin (ilvl 150 > 90)") == KeepLine("Keep near your item level"))
+		assert(LineFor(e, tip, false, "Forever gear-score upgrade") == KeepLine("Keep upgrade"))
 	end
 	local shown, kind, asked = nil, nil, nil
 	e.JustGear = { API = { TooltipVerdict = function(link, tooltip)
@@ -1801,27 +1812,27 @@ tests["decision tooltips leave gear to JustGear's line when it shows one"] = fun
 	for _, verdict in ipairs({ { true, "upgrade" }, { false, "upgrade" }, { true, "your_call" },
 		{ true, "once_usable" }, { true, "not_offered" } }) do
 		shown, kind = verdict[1], verdict[2]
-		assert(LineFor(e, tip, true, "below safety threshold (ilvl 400 <= 405)") == SellLine("Vendor: item level too low"),
+		assert(LineFor(e, tip, true, "below safety threshold (ilvl 400 <= 405)") == SellLine("Vendor low item level"),
 			tostring(shown) .. " " .. kind)
 	end
 	-- Non-gear reasons are JustJunk's alone.
 	shown, kind = true, "no_upgrade"
-	assert(LineFor(e, tip, false, "manually kept") == KeepLine("Keep: you marked it to keep"))
+	assert(LineFor(e, tip, false, "manually kept") == KeepLine("Keep marked to keep"))
 	assert(LineFor(e, tip, false, "worth more on AH (Auctionator: 1g, 50s profit after costs)")
-		== KeepLine("Auction: gains 50|A:coin-silver:0:0:2:0|a"))
+		== KeepLine("Auction +50|A:coin-silver:0:0:2:0|a"))
 	-- JustGear silent: JustJunk's reason stands.
 	shown, kind = false, "no_upgrade"
-	assert(LineFor(e, tip, true, "confirmed Forever gear-score non-upgrade") == SellLine("Vendor: not an upgrade for you"))
+	assert(LineFor(e, tip, true, "confirmed Forever gear-score non-upgrade") == SellLine("Vendor no upgrade"))
 	shown, kind = false, "none"
-	assert(LineFor(e, tip, false, "Forever gear-score upgrade") == KeepLine("Keep: an upgrade for you"))
+	assert(LineFor(e, tip, false, "Forever gear-score upgrade") == KeepLine("Keep upgrade"))
 	-- JustGear can't say yet (data loading): no gear keep that may repeat its line, sales keep their reason.
 	shown, kind = nil, nil
 	assert(LineFor(e, tip, false, "Forever gear-score upgrade") == nil)
-	assert(LineFor(e, tip, true, "confirmed Forever gear-score non-upgrade") == SellLine("Vendor: not an upgrade for you"))
+	assert(LineFor(e, tip, true, "confirmed Forever gear-score non-upgrade") == SellLine("Vendor no upgrade"))
 	-- A JustGear error counts as no line from JustGear.
 	shown = "error"
-	assert(LineFor(e, tip, true, "confirmed Forever gear-score non-upgrade") == SellLine("Vendor: not an upgrade for you"))
-	assert(LineFor(e, tip, false, "Forever gear-score upgrade") == KeepLine("Keep: an upgrade for you"))
+	assert(LineFor(e, tip, true, "confirmed Forever gear-score non-upgrade") == SellLine("Vendor no upgrade"))
+	assert(LineFor(e, tip, false, "Forever gear-score upgrade") == KeepLine("Keep upgrade"))
 end
 
 tests["decision tooltips in combat drop only gear lines"] = function()
@@ -1835,12 +1846,12 @@ tests["decision tooltips in combat drop only gear lines"] = function()
 		assert(LineFor(e, tip, false, "Forever gear-score upgrade") == nil)
 		assert(LineFor(e, tip, false, "within safety margin (ilvl 150 > 90)") == nil)
 		assert(LineFor(e, tip, false, "worth more on AH (Auctionator: 1g, 50s profit after costs)")
-			== KeepLine("Auction: gains 50|A:coin-silver:0:0:2:0|a"))
-		assert(LineFor(e, tip, false, "manually kept") == KeepLine("Keep: you marked it to keep"))
-		assert(LineFor(e, tip, true, "manual sell override") == SellLine("Vendor: you marked it to sell"))
+			== KeepLine("Auction +50|A:coin-silver:0:0:2:0|a"))
+		assert(LineFor(e, tip, false, "manually kept") == KeepLine("Keep marked to keep"))
+		assert(LineFor(e, tip, true, "manual sell override") == SellLine("Vendor marked to sell"))
 		assert(not asked, "JustGear is not asked in combat")
 		e.combat = false
-		assert(LineFor(e, tip, true, "below safety threshold (ilvl 10 <= 20)") == SellLine("Vendor: item level too low"))
+		assert(LineFor(e, tip, true, "below safety threshold (ilvl 10 <= 20)") == SellLine("Vendor low item level"))
 	end
 end
 
@@ -4320,7 +4331,7 @@ tests["reasons from scorers that predate the JustGear split are not the player's
 		local got = short("upgrade score unknown, keeping: " .. reason)
 		assert(got == nil, reason .. " -> " .. tostring(got))
 	end
-	assert(short("upgrade score unknown, keeping: item effects not evaluated") == "can't be scored, your call")
+	assert(short("upgrade score unknown, keeping: item effects not evaluated") == "your call")
 end
 
 tests["forever judges the old off-hand reason by item level like its current wording"] = function()
@@ -5256,29 +5267,29 @@ tests["decision tooltips say update AH values when the value behind the verdict 
 		local function Line(slot)
 			tip:SetBagItem(0, slot)
 			assert(#tip.lines <= 1, "one line at most: " .. table.concat(tip.lines, " | "))
-			local body = tip.lines[1] and tip.lines[1]:match("^|cff00ccffJustJunk|r |cff%x%x%x%x%x%x(.+)|r$")
+			local body = tip.lines[1] and tip.lines[1]:gsub("|cff%x%x%x%x%x%x", ""):gsub("|r", "")
 			assert(not body or e.jj.TooltipStyle.Width(body) <= e.jj.TooltipStyle.MAX_TEXT, tostring(body))
 			return tip.lines[1]
 		end
-		assert(Line(1) == SellLine("Vendor: no auction value, scan for new prices"), Line(1))
+		assert(Line(1) == SellLine("Vendor no AH value, rescan AH"), Line(1))
 		local args = tip.args[1]
-		assert(math.abs(args[2] - 0x66 / 255) < 1e-6 and args[4] == true, "the verdict's colour, wrapped")
-		assert(Line(2) == SellLine("Vendor: not worth auctioning, scan for new prices"), Line(2))
-		assert(Line(3) == SellLine("Vendor: not worth auctioning"), Line(3))
+		assert(math.abs(args[2] - 0x66 / 255) < 1e-6 and not args[4], "the verdict's colour, never wrapped")
+		assert(Line(2) == SellLine("Vendor not worth AH, rescan AH"), Line(2))
+		assert(Line(3) == SellLine("Vendor not worth AH"), Line(3))
 		-- The gain and the note fit together.
-		assert(Line(4) == KeepLine("Auction: gains 284|A:coin-gold:0:0:2:0|a each, scan for new prices"), Line(4))
-		assert(Line(5) == SellLine("Vendor: can't be auctioned"), Line(5))
-		assert(Line(6) == KeepLine("Auction: gains 284|A:coin-gold:0:0:2:0|a each"), Line(6))
+		assert(Line(4) == KeepLine("Auction +284|A:coin-gold:0:0:2:0|a each, rescan AH"), Line(4))
+		assert(Line(5) == SellLine("Vendor soulbound"), Line(5))
+		assert(Line(6) == KeepLine("Auction +284|A:coin-gold:0:0:2:0|a each"), Line(6))
 		-- Unpriced gear kept for want of a price.
 		e.jj.ItemEngine.GetBagSlotDecision = function()
 			return false, "non-grey item, unknown market value", "no_data",
 				{ itemLink = "item:700", quality = 2, classID = e.jj.ITEM_CLASS.ARMOR }
 		end
-		assert(Line(1) == KeepLine("Keep: auction value unknown, scan for new prices"), Line(1))
+		assert(Line(1) == KeepLine("Keep unknown value, rescan AH"), Line(1))
 		-- No price source installed: the line as it was.
 		e.Auctionator = nil
 		e.jj.MarketEngine.ClearCache()
-		assert(Line(1) == KeepLine("Keep: auction value unknown"), Line(1))
+		assert(Line(1) == KeepLine("Keep unknown value"), Line(1))
 	end
 end
 
@@ -6314,11 +6325,11 @@ tests["with the gear scan as the only price source an unpriced trade good is kep
 		return tip.lines[1]
 	end
 	-- Next to a source that prices trade goods, the unpriced stack carries the note.
-	assert(Line(1) == SellLine("Vendor: no auction value, scan for new prices"), Line(1))
+	assert(Line(1) == SellLine("Vendor no AH value, rescan AH"), Line(1))
 	-- OneForAll prices weapons and armor only: alone, nobody looked at the stack.
 	e.Auctionator = nil
 	e.jj.MarketEngine.ClearCache()
-	assert(Line(1) == KeepLine("Keep: no price addon to check it"), Line(1))
+	assert(Line(1) == KeepLine("Keep no price addon"), Line(1))
 	assert(VisitMerchant(e) == "")
 	assert(#ValueNotes(e) == 0)
 end
@@ -6335,20 +6346,20 @@ tests["decision tooltips drop the update note for a missing value after a recent
 			tip:SetBagItem(0, slot)
 			return tip.lines[1]
 		end
-		assert(Line(1) == SellLine("Vendor: no auction value, scan for new prices"), Line(1))
+		assert(Line(1) == SellLine("Vendor no AH value, rescan AH"), Line(1))
 		-- Prices of two searches are no reading of the market; prices of all five are.
 		SeeReferenceItems(e, 2, 1)
-		assert(Line(1) == KeepLine("Keep: scan for new prices"), Line(1))
+		assert(Line(1) == KeepLine("Keep no AH scan yet"), Line(1))
 		SeeReferenceItems(e, 5, 1)
-		assert(Line(1) == SellLine("Vendor: no auction value"), Line(1))
-		assert(Line(2) == SellLine("Vendor: not worth auctioning, scan for new prices"), "an old price still asks")
+		assert(Line(1) == SellLine("Vendor no AH value"), Line(1))
+		assert(Line(2) == SellLine("Vendor not worth AH, rescan AH"), "an old price still asks")
 		e.jj.ItemEngine.GetBagSlotDecision = function()
 			return false, "non-grey item, unknown market value", "no_data",
 				{ itemLink = "item:700", quality = 2, classID = e.jj.ITEM_CLASS.ARMOR }
 		end
-		assert(Line(1) == KeepLine("Keep: auction value unknown"), Line(1))
+		assert(Line(1) == KeepLine("Keep unknown value"), Line(1))
 		SeeReferenceItems(e, 5, 8)
-		assert(Line(1) == KeepLine("Keep: auction value unknown, scan for new prices"), Line(1))
+		assert(Line(1) == KeepLine("Keep unknown value, rescan AH"), Line(1))
 	end
 end
 
@@ -6587,16 +6598,15 @@ tests["a coin icon in a tooltip line counts as one character"] = function()
 	e.C_CVar = { GetCVarBool = function(name) return name == "colorblindMode" end }
 	assert(style.Coins().g == "g" and style.Coins().s == "s" and style.Coins().c == "c")
 	e.Load("ItemControls")
-	assert(e.jj.ItemControls.ShortReason("worth more on AH (auctionator: 20g 0s 0c, 12g 40s 7c profit after costs)") == "Auction: gains 12g 40s")
+	assert(e.jj.ItemControls.ShortReason("worth more on AH (auctionator: 20g 0s 0c, 12g 40s 7c profit after costs)") == "Auction: +12g 40s")
 	e.C_CVar = { GetCVarBool = function() error("no such cvar") end }
 	assert(style.Coins() == style.COIN)
 	e.C_CVar = nil
 	-- An icon counts as one character: both stay, though the raw text is far longer.
-	local gain = "gains 1899" .. gold
-	assert(style.Fit("Auction", { gain, "scan for new prices" }) == "Auction: " .. gain .. ", scan for new prices")
-	-- Past 50 visible characters the later qualifier still goes.
-	assert(style.Fit("Keep", { "a reason that is rather long indeed", "scan for new prices" })
-		== "Keep: a reason that is rather long indeed")
+	local gain = "+1899" .. gold .. " each"
+	assert(style.Fit("Auction", { gain, "rescan AH" }) == "Auction " .. gain .. ", rescan AH")
+	-- Past 36 visible characters the later qualifier still goes.
+	assert(style.Fit("Keep", { "a reason that is rather long", "rescan AH" }) == "Keep a reason that is rather long")
 end
 
 tests["an old price waits for a loading source, and the wait ends by itself"] = function()
@@ -6675,7 +6685,7 @@ tests["nothing sells for want of an AH value while a price source is still loadi
 		assert(ready[1].sell and ready[1].reason == "no AH value, safe to sell" and ready[1].stale == "missing")
 		assert(ready[6].sell and ready[6].source == "no_data" and ready[6].stale == "missing", tostring(ready[6].reason))
 		assert(not ready[7].sell and ready[7].reason == "non-grey item, unknown market value", ready[7].reason)
-		assert(Line(1) == SellLine("Vendor: no auction value, scan for new prices"), Line(1))
+		assert(Line(1) == SellLine("Vendor no AH value, rescan AH"), Line(1))
 
 		-- Still loading: what would have sold as unpriced waits, with no note to update anything.
 		broker.ready = false
@@ -6684,7 +6694,7 @@ tests["nothing sells for want of an AH value while a price source is still loadi
 			local got = Decide(slot)
 			assert(not got.sell and got.reason == "AH value loading" and got.source == "pending" and got.stale == nil,
 				slot .. ": " .. tostring(got.reason))
-			assert(Line(slot) == KeepLine("Keep: auction prices still loading"), tostring(Line(slot)))
+			assert(Line(slot) == KeepLine("Keep prices loading"), tostring(Line(slot)))
 		end
 		-- Every other decision stands as it was.
 		for _, slot in ipairs({ 2, 3, 4, 5, 7 }) do
@@ -6693,7 +6703,7 @@ tests["nothing sells for want of an AH value while a price source is still loadi
 				slot .. ": " .. tostring(got.reason))
 		end
 		assert(Decide(7).stale == nil, "nothing to update while a source is loading")
-		assert(Line(7) == KeepLine("Keep: auction value unknown"), tostring(Line(7)))
+		assert(Line(7) == KeepLine("Keep unknown value"), tostring(Line(7)))
 		assert(VisitMerchant(e) == "602,603,604")
 		assert(#ValueNotes(e) == 0)
 
@@ -6966,19 +6976,19 @@ tests["the tooltip note and the merchant line follow BootyBayBroker like any oth
 			tip:SetBagItem(0, slot)
 			return tip.lines[1]
 		end
-		assert(Line(1) == KeepLine("Keep: scan for new prices"), Line(1))
-		assert(Line(2) == SellLine("Vendor: not worth auctioning, scan for new prices"), Line(2))
+		assert(Line(1) == KeepLine("Keep no AH scan yet"), Line(1))
+		assert(Line(2) == SellLine("Vendor not worth AH, rescan AH"), Line(2))
 		-- Not ready: nothing sells for want of a value it may still have, and no note.
 		broker.ready = false
 		e.jj.MarketEngine.ClearCache()
-		assert(Line(1) == KeepLine("Keep: auction prices still loading"), Line(1))
-		assert(Line(2) == KeepLine("Keep: auction prices still loading"), Line(2))
+		assert(Line(1) == KeepLine("Keep prices loading"), Line(1))
+		assert(Line(2) == KeepLine("Keep prices loading"), Line(2))
 		-- Ready, with a recent delivered reading: the unlisted item is no longer flagged.
 		broker.ready = true
 		broker.figures[2589] = { 40, "delivered", DAY }
 		e.jj.MarketEngine.ClearCache()
-		assert(Line(1) == SellLine("Vendor: no auction value"), Line(1))
-		assert(Line(2) == SellLine("Vendor: not worth auctioning, scan for new prices"), Line(2))
+		assert(Line(1) == SellLine("Vendor no AH value"), Line(1))
+		assert(Line(2) == SellLine("Vendor not worth AH, rescan AH"), Line(2))
 		local sold = VisitMerchant(e)
 		assert(sold == "601,602", sold)
 		local notes = ValueNotes(e)
