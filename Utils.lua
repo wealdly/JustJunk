@@ -121,6 +121,26 @@ function JustJunk.Utils.GetQualityName(qualityIndex)
 	return JustJunk.QUALITY_NAMES[(qualityIndex or 0) + 1] or "Unknown"
 end
 
+-- How many slots a bag item has, or nil when that can't be read. Only its tooltip says it
+-- ("16 Slot Bag"), in the words of the game's own template, whose order differs by language and
+-- which may hold a plural choice ("|4one:many;").
+local bagSizes = {}
+local function ReadBagSize(itemLink)
+	local pattern = CONTAINER_SLOTS:gsub("|4.-;", "%%s"):gsub("[%^%(%)%.%[%]%*%+%-%?]", "%%%0")
+		:gsub("%%%d*%$?d", "(%%d+)"):gsub("%%%d*%$?s", ".+")
+	for _, line in ipairs(C_TooltipInfo.GetHyperlink(itemLink).lines) do
+		local size = type(line.leftText) == "string" and line.leftText:match("^" .. pattern .. "$")
+		if size then return tonumber(size) end
+	end
+end
+
+function JustJunk.Utils.GetBagSize(itemLink)
+	if not bagSizes[itemLink] then
+		bagSizes[itemLink] = JustJunk.Utils.SafeCall(ReadBagSize, itemLink)
+	end
+	return bagSizes[itemLink]
+end
+
 function JustJunk.Utils.CreateItemLocation(bag, slot)
 	local location = ItemLocation:CreateFromBagAndSlot(bag, slot)
 	return location and location:IsValid() and location or nil

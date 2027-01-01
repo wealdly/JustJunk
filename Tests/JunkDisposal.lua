@@ -1707,6 +1707,7 @@ tests["decision tooltips shorten engine reasons and drop the ones that add nothi
 	local cases = {
 		-- sell
 		["not worth the AH trip"] = "not worth AH",
+		["soulbound bag no bigger than yours"] = "no upgrade",
 		["no AH value, safe to sell"] = "no AH value",
 		["recipe already known"] = "already known",
 		["manual sell override"] = "marked to sell",
@@ -2551,6 +2552,55 @@ tests["tools, class reagents, keys, bags and quest starters are always kept"] = 
 			assert(not sell and reason == "always kept: " .. case[5],
 				case[1] .. " " .. profile .. ": " .. tostring(reason))
 		end
+	end
+end
+
+tests["a soulbound bag no bigger than any worn one is junk"] = function()
+	local PLAIN, SOUL, REAGENT = 0, 1, 11
+	-- forever, subclass, slots, worn bags (the fifth is the reagent slot), bound, sells
+	for i, case in ipairs({
+		{ true, PLAIN, 10, { 10, 12, 14, 12, 0 }, true, true },
+		{ false, PLAIN, 10, { 10, 12, 14, 12, 0 }, true, true },
+		{ true, PLAIN, 12, { 10, 12, 14, 12, 20 }, true, false },  -- bigger than one of them
+		{ true, PLAIN, 6, { 10, 12, 14, 0, 20 }, true, false },    -- a free bag slot
+		{ true, PLAIN, 10, { 10, 12, 14, 12, 0 }, false, false },  -- an alt can use it
+		{ true, PLAIN, nil, { 10, 12, 14, 12, 0 }, true, false },  -- its size can't be read
+		{ true, SOUL, 10, { 10, 12, 14, 12, 0 }, true, false },    -- Forever's reagent slot takes it
+		{ true, SOUL, 10, { 10, 12, 14, 12, 10 }, true, true },
+		{ false, SOUL, 10, { 10, 12, 14, 12, 0 }, true, true },
+		{ false, REAGENT, 10, { 30, 30, 30, 30, 0 }, true, false },
+		{ false, REAGENT, 10, { 8, 8, 8, 8, 12 }, true, true },    -- goes in no other slot
+		{ false, REAGENT, 10, { 30, 30, 30, 30 }, true, false },   -- no reagent slot at all
+	}) do
+		local forever, subClass, slots, worn, bound, sells = unpack(case, 1, 6)
+		local e = NewEnvironment(forever)
+		e.jj.BAG_CONSTANTS.MAX_BAGS = #worn
+		e.Enum.BagIndex = { ReagentBag = 5 }
+		e.sizes = { [0] = 16, unpack(worn) }
+		for bag = 1, 5 do e.bags[bag] = {} end
+		-- Another language: the words come from the game.
+		e.CONTAINER_SLOTS = "%2$s mit %1$d Platzen"
+		e.C_TooltipInfo = { GetHyperlink = function()
+			return { lines = { { leftText = "Tasche" }, { leftText = slots and "Tasche mit " .. slots .. " Platzen" } } }
+		end }
+		PutItemOf(e, 1, 98, e.jj.ITEM_CLASS.CONTAINER, subClass, 100).bound = bound
+		local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+		assert(sell == sells, i .. ": " .. tostring(reason))
+		assert(reason == (sells and "soulbound bag no bigger than yours" or "always kept: bag"), i .. ": " .. tostring(reason))
+	end
+end
+
+tests["a spare bag other characters can use is kept, and its size is read in every language"] = function()
+	local template, line = "%2$s %1$d |4emplacement:emplacements;", "Sac 6 emplacements"
+	for _, bindType in ipairs({ "PICKUP", "ACCOUNT", "WARBAND" }) do
+		local e = NewEnvironment(true)
+		e.sizes[1] = 8
+		e.CONTAINER_SLOTS = template
+		e.C_TooltipInfo = { GetHyperlink = function() return { lines = { { leftText = line } } } end }
+		local slot, item = PutItemOf(e, 1, 98, e.jj.ITEM_CLASS.CONTAINER, 0, 62)
+		slot.bound, item.bindType = true, e.jj.BIND_TYPE[bindType]
+		local sell, reason = e.jj.ItemEngine.GetBagSlotDecision(0, 1)
+		assert(sell == (bindType == "PICKUP"), bindType .. ": " .. tostring(reason))
 	end
 end
 

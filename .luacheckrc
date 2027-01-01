@@ -48,6 +48,7 @@ read_globals = {
   "C_Spell", "C_SpellBook",
   "C_Timer",
   "C_ToyBox",
+  "CONTAINER_SLOTS",
   "C_TooltipInfo",
   "C_TradeSkillUI",
   "CANCEL",

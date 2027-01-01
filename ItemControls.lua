@@ -28,6 +28,7 @@ local REASON_TEXT = {
 	["no AH value, safe to sell"] = "no AH value",
 	["not worth the AH trip"] = "not worth AH",
 	["sold by vendors"] = "not worth AH",
+	["soulbound bag no bigger than yours"] = "no upgrade",
 	["too few to be worth a bag slot"] = "too few",
 	["recipe already known"] = "already known",
 	["manual sell override"] = "marked to sell",

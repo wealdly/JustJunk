@@ -615,7 +615,8 @@ local function GetAlwaysKeepReason(itemData, questInfo)
 		return "tabard"
 	elseif questInfo and questInfo.questID and not questInfo.isActive then
 		return "starts a quest"
-	elseif itemData.quality ~= 0 and classID == JustJunk.ITEM_CLASS.CONTAINER then
+	elseif itemData.quality ~= 0 and classID == JustJunk.ITEM_CLASS.CONTAINER
+		and not JustJunk.ItemEngine.IsSpareBag(itemData) then
 		return "bag"
 	elseif itemData.quality ~= 0 and (itemData.vendorPrice or 0) <= 0 then
 		-- A non-grey item the vendor won't buy is special: hearthstone-like
@@ -2076,6 +2077,10 @@ function JustJunk.ItemEngine.EvaluateItemForSelling(itemData)
 		return false, "BoA/BoW item protected - other characters may need it"
 	end
 
+	if JustJunk.ItemEngine.IsSpareBag(itemData) then
+		return true, "soulbound bag no bigger than yours", "bound"
+	end
+
 	-- Check for battle pets
 	if itemData.classID == JustJunk.ITEM_CLASS.BATTLEPET then
 		return false, "battle pet item"
@@ -2654,6 +2659,28 @@ end
 -- The reagent bag holds only crafting reagents, but reports an ordinary bag's family (0).
 local function IsReagentBag(bag)
 	return Enum.BagIndex ~= nil and bag == Enum.BagIndex.ReagentBag
+end
+
+-- Whether a bag is soulbound and no bigger than any worn bag it could replace. An empty slot, or
+-- one still loading, has size 0, so the bag counts as an upgrade there.
+function JustJunk.ItemEngine.IsSpareBag(itemData)
+	if itemData.classID ~= JustJunk.ITEM_CLASS.CONTAINER or not itemData.isSoulbound then return false end
+	local size = JustJunk.Utils.GetBagSize(itemData.itemLink)
+	if not size then return false end
+	local isPlain, isReagent = itemData.subClassID == 0, itemData.subClassID == 11
+	local compared = false
+	for bag = 1, JustJunk.BAG_CONSTANTS.MAX_BAGS do
+		local fits = not isReagent
+		if IsReagentBag(bag) then
+			-- WoW Forever's reagent slot takes soul and profession bags too.
+			fits = isReagent or (JustJunk.IS_FOREVER and not isPlain)
+		end
+		if fits then
+			if size > (C_Container.GetContainerNumSlots(bag) or 0) then return false end
+			compared = true
+		end
+	end
+	return compared
 end
 
 function JustJunk.ItemEngine.GetFreeGeneralSlots()
