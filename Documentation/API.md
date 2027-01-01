@@ -127,7 +127,7 @@ The stack sale `no AH value, safe to sell` also needs a source that looked:
 `MarketEngine.HasSourceFor(itemLink)` is true when an installed source prices this kind of item
 (any source, or a `gearOnly` one for weapons and armor). When it is false the stack is kept with
 the reason `no price source, auction value unknown` and price source `"no_data"`;
-`GetValueState` gives `nil` there, so the `update AH values` note stays away.
+`GetValueState` gives `nil` there, so the `scan for new prices` note stays away.
 `MarketEngine.HasLookedFor(itemLink)` is stricter: one of those sources must have read an auction
 house, told by a recent reading (see [Scan recency](#scan-recency)) or by prices of any age for
 three of the five reference commodities, since a single search or posting saves one price
@@ -314,10 +314,12 @@ tooltips whose decision came from a gear rule, never in combat. It returns `show
 
 | Result | JustJunk's line |
 |---|---|
-| `shown == true` with `kind == "no_upgrade"` | Sale: bare `sell`. Gear keep: no line |
-| `shown == true` with another kind, or `kind == "upgrade"` (Pawn's own line shows the gain) | Sale keeps its reason (the gain line contradicts it). Gear keep: no line |
-| `nil` (JustGear can't say yet: item data loading) | Sale keeps its reason. Gear keep: no line |
+| `shown == true` with `kind == "no_upgrade"` | Sale: bare `Vendor`. Gear keep: no reason |
+| `shown == true` with another kind, or `kind == "upgrade"` (Pawn's own line shows the gain) | Sale keeps its reason (the gain line contradicts it). Gear keep: no reason |
+| `nil` (JustGear can't say yet: item data loading) | Sale keeps its reason. Gear keep: no reason |
 | `false` with any other kind; JustGear absent, older than `TooltipVerdict`, or erroring | JustJunk's own reason |
+
+A gear keep without a reason is a bare `Keep` beside the prices, and no line when they are off.
 
 Only the tooltip line uses it; sell and keep decisions never do. See
 [TOOLTIP_STYLE.md](TOOLTIP_STYLE.md#when-there-is-a-line).
