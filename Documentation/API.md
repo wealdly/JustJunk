@@ -127,7 +127,7 @@ The stack sale `no AH value, safe to sell` also needs a source that looked:
 `MarketEngine.HasSourceFor(itemLink)` is true when an installed source prices this kind of item
 (any source, or a `gearOnly` one for weapons and armor). When it is false the stack is kept with
 the reason `no price source, auction value unknown` and price source `"no_data"`;
-`GetValueState` gives `nil` there, so the `scan for new prices` note stays away.
+`GetValueState` gives `nil` there, so the `rescan AH` note stays away.
 `MarketEngine.HasLookedFor(itemLink)` is stricter: one of those sources must have read an auction
 house, told by a recent reading (see [Scan recency](#scan-recency)) or by prices of any age for
 three of the five reference commodities, since a single search or posting saves one price

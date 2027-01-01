@@ -6,13 +6,13 @@ its prices in [ItemControls.lua](../ItemControls.lua). `Tests/JunkDisposal.lua` 
 
 ## Anatomy
 
-One line: the action, the explanation, then the numbers on the right.
+One line: the action, a short reason, then the numbers on the right.
 
-    Auction: worth more than vendoring        16c / 39s
-    Vendor: not worth auctioning               7c / 35c
-    Keep: food that gives a buff              20c / 2s
+    Auction                16c / 39s
+    Vendor not worth AH     1s / 80c
+    Keep buff food         20c / 2s
 
-- **Action** first, capitalized, then a colon. It says what to do with the item:
+- **Action** first, capitalized, no colon. It says what to do with the item:
 
 | Action | When |
 |---|---|
@@ -22,10 +22,13 @@ One line: the action, the explanation, then the numbers on the right.
 | `Open` | unopened, may hold loot |
 | `Keep` | every other keep |
 
-- **Explanation**: one plain phrase, then at most the note `scan for new prices` after a comma. No
-  addon name: the action word is enough to tell the line from the game's own. The left text aims
-  for 50 characters (`TooltipStyle.Fit`): the first phrase always stays, the note only while it
-  fits, and wrapping catches the rest.
+- **Reason**: two or three words in gray, then at most the note `rescan AH` after a comma
+  (in brackets after a bare action: `Auction (rescan AH)`). Left out
+  when the prices beside it already show why (`Auction`). No addon name: the action word is enough to
+  tell the line from the game's own. Action and reason fit in 36 characters
+  (`TooltipStyle.Fit`): the reason always stays, the note only while it fits.
+- **Never wrapped.** Sentences were tried and wrapped: beside the prices a narrow tooltip broke them
+  into three lines. A long reason widens the tooltip instead, so keep reasons short.
 - **Numbers**: `vendor / auction`, see [Prices](#prices).
 
 ## Palette
@@ -34,7 +37,7 @@ One line: the action, the explanation, then the numbers on the right.
 |---|---|
 | `#ff6666` | `Vendor`: JustJunk will sell it |
 | `#ffffff` | any other action, and the higher price |
-| `#9d9d9d` | the lower price, and the slash |
+| `#9d9d9d` | the reason, the lower price and the slash |
 
 The word carries the meaning too. Chat keeps its own colours.
 
@@ -62,6 +65,8 @@ on Retail. On `GameTooltip` and `ItemRefTooltip` through `TooltipDataProcessor`,
   addon's public `OETooltip(false)`, and back on with the setting and at `PLAYER_LOGOUT`. Lines the
   player switched off are left alone, and a call JustJunk did not make (`/oetooltip`) ends the
   replacing for the session. That switch also covers battle pets (Retail), which get no line here.
+- No other addon's price rows are touched. Bag and wardrobe addons may add rows of their own
+  (`Auction at 39s`, `Sell`) to the same tooltip; those have their own switches.
 - Oribos Exchange saves the switch at logout, per character. It loads after JustJunk, so JustJunk's
   handler should run first. If another addon made it load earlier, it would save "off" and stay off
   until `/oetooltip on`. Not checked in game.
@@ -91,25 +96,24 @@ Both ways:
 
 ## Words
 
-The phrases are the tables at the top of [ItemControls.lua](../ItemControls.lua). To add one: say it
-as you would to a friend, in lower case, short enough for the 50 characters with its action. Use
+The phrases are the tables at the top of [ItemControls.lua](../ItemControls.lua). To add one: two
+or three words, in lower case, that read on from the action. Use
 the same words for the same fact as JustGear. US spelling (armor, gray in prose). No em dashes.
 
-- `Auction: worth more than vendoring` while the auction price is on the line. Without it the phrase
-  names the gain after costs: `Auction: gains 12g 40s`, followed by `each` for consumables and trade
+- A bare `Auction` while the auction price is on the line. Without it the gain after costs follows:
+  `Auction +12g 40s`, followed by `each` for consumables and trade
   goods, which are judged per item.
-- The note `scan for new prices` joins when the verdict rested on an auction value that is missing (a
+- The note `rescan AH` joins when the verdict rested on an auction value that is missing (a
   price source that prices this kind of item is installed, none has a price, and no reading of the
   last 7 days would have priced the item) or old (the source says the price is more than 7 days old,
   `MarketEngine.OLD_PRICE_DAYS`, or that the item was no longer listed); see
   [API.md](API.md#consumed-auction-prices-and-their-age). Never on soulbound items, greys, manual
   overrides or any verdict made without a price, never when no price source is installed or while one
   is still reading its prices, and never for a missing value after a recent scan: the item was not
-  listed, and scanning again would not change it. Where phrase and note together pass 50 characters
-  the note stays and the phrase goes: the note is the part the player can act on.
-- `Keep: auction prices still loading`: a price source is installed and has not read its prices yet,
+  listed, and scanning again would not change it.
+- `Keep prices loading`: a price source is installed and has not read its prices yet,
   and the item would otherwise sell for having no auction value.
-- `Keep: no price addon to check it`: no installed source prices that kind of item, so nobody looked.
+- `Keep no price addon`: no installed source prices that kind of item, so nobody looked.
 
 ## Bank button and launcher
 
@@ -120,9 +124,8 @@ junk into your bags.` in white, wrapped.
 
 ## Not yet checked in game
 
-The whole line in its current form: its place among the game's, JustGear's and Pawn's lines, how the
-right column sits beside long text that wraps, and that no Sell Price line is left. The
-`scan for new prices` note and the merchant chat line that counts such sales. Coin icon size in both
+The whole line in its current form: its place among the game's, JustGear's and Pawn's lines, that
+it stays on one line on a narrow tooltip, and that no Sell Price line is left. The `rescan AH` note and the merchant chat line that counts such sales. Coin icon size in both
 clients and the letters in colour-blind mode. `#ff6666` next to the game's red requirement text.
 On Retail, JustJunk's gear rule reads JustGear's verdict while JustGear is the scorer (see
 [API.md](API.md#retail)), so its sale should no longer contradict JustGear's upgrade line; with Pawn
