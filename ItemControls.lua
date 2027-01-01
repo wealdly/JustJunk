@@ -237,6 +237,9 @@ local function JustGearVerdict(link, tooltip)
 	return shown, kind
 end
 
+-- Yellow is for what the player has to do: a sale happens by itself and a keep needs nothing.
+local ACTION_COLOR = { Vendor = "plain", Auction = "act", Disenchant = "act", Open = "act", Keep = "dim" }
+
 -- What to do with the bag item and why, as the line's text and its colour key, or nil for no line.
 -- On its own (combined false) a line shows only when it is news. Beside the prices every bag item
 -- gets its action, and a gain the auction price shows is not spelled out.
@@ -255,7 +258,7 @@ local function Decision(tooltip, bag, slot, combined, auctionShown)
 	if shouldSell and JustJunk.ConfigModule.Get("merchant", "enabled") == false then return nil end
 	local quality = data and data.quality
 	if shouldSell and (GREY_SALE[reason] or (not IsSecret(quality) and quality == 0)) then
-		if combined then return "Vendor junk", "sell" end
+		if combined then return "Vendor junk", "plain" end
 		return nil
 	end
 	local text, gear = Classify(reason)
@@ -290,7 +293,7 @@ local function Decision(tooltip, bag, slot, combined, auctionShown)
 		-- Bracketed after a bare action, so the two don't read as one phrase.
 		quals[#quals + 1] = text and UPDATE_VALUES_TEXT or "(" .. UPDATE_VALUES_TEXT .. ")"
 	end
-	return TooltipStyle.Fit(action, quals), shouldSell and "sell" or "keep"
+	return TooltipStyle.Fit(action, quals), ACTION_COLOR[action]
 end
 
 -- The decision on a line of its own, where no line with the prices holds it.
@@ -419,16 +422,18 @@ end
 
 -- "vendor / auction" with the higher one bright, and the words that name them without a decision.
 local function PriceColumn(vendor, auction, isOld)
-	local auctionText = auction and PriceText(auction) .. (isOld and "?" or "")
+	local Line = TooltipStyle.Line
 	if not auction then
 		if not vendor then return nil end
-		return TooltipStyle.Line(PriceText(vendor), "keep"), "Vendor price"
-	elseif not vendor then
-		return TooltipStyle.Line("- / ", "dim") .. TooltipStyle.Line(auctionText, "keep"), "Vendor / auction"
-	elseif vendor > auction then
-		return TooltipStyle.Line(PriceText(vendor), "keep") .. TooltipStyle.Line(" / " .. auctionText, "dim"), "Vendor / auction"
+		return Line(PriceText(vendor), "plain"), "Vendor price"
 	end
-	return TooltipStyle.Line(PriceText(vendor) .. " / ", "dim") .. TooltipStyle.Line(auctionText, "keep"), "Vendor / auction"
+	local vendorText, auctionText = vendor and PriceText(vendor) or "-", PriceText(auction)
+	local old = isOld and "?" or ""
+	if vendor and vendor > auction then
+		return Line(vendorText, "plain") .. Line(" / " .. auctionText .. old, "dim"), "Vendor / auction"
+	end
+	return Line(vendorText .. " / ", "dim") .. Line(auctionText, "plain") .. (isOld and Line(old, "dim") or ""),
+		"Vendor / auction"
 end
 
 -- The line's left and right text; nothing when there is neither price nor decision.

@@ -3,7 +3,7 @@
 --
 --   Vendor not worth AH
 --   Keep Tailoring material
--- The action in the colour of the verdict, then a short reason in gray.
+-- The action, yellow when it is up to the player, then a short reason in gray.
 -- Documentation/TOOLTIP_STYLE.md has the rules.
 ----------------------------------------------------------------------
 
@@ -13,9 +13,9 @@ JustJunk.TooltipStyle = TooltipStyle
 
 -- One meaning per colour, on tooltip verdict lines only (chat keeps its own colours).
 TooltipStyle.HEX = {
-	sell = "ff6666", -- JustJunk will sell it
-	keep = "ffffff", -- anything else
-	dim = "9d9d9d",  -- the reason, and the lower of two prices
+	act = "ffd159",   -- the player has to do something: auction, disenchant, open
+	plain = "ffffff", -- JustJunk sells it by itself, and the higher of two prices
+	dim = "a1a1a8",   -- a plain keep, the reason, and the lower of two prices
 }
 
 -- The left text never goes past this: a tooltip is as wide as its
@@ -61,13 +61,13 @@ end
 
 -- The colour as the 0-1 numbers AddLine takes.
 function TooltipStyle.RGB(hexKey)
-	local hex = TooltipStyle.HEX[hexKey] or TooltipStyle.HEX.keep
+	local hex = TooltipStyle.HEX[hexKey] or TooltipStyle.HEX.plain
 	return tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255
 end
 
 -- The text in its colour.
 function TooltipStyle.Line(body, hexKey)
-	return "|cff" .. (TooltipStyle.HEX[hexKey] or TooltipStyle.HEX.keep) .. body .. "|r"
+	return "|cff" .. (TooltipStyle.HEX[hexKey] or TooltipStyle.HEX.plain) .. body .. "|r"
 end
 
 -- What Fit returned: the action (its first word) in its colour, the rest in gray.
