@@ -378,9 +378,11 @@ local function IsBound(data)
 	return false
 end
 
--- The tooltips that get the line with the prices.
+-- The tooltips that get the line with the prices. The last is OpenMap_Plus's, for an item hovered in
+-- one of its own tooltips.
 local function IsItemTooltip(tooltip)
-	return (tooltip == GameTooltip or tooltip == rawget(_G, "ItemRefTooltip")) and not tooltip:IsForbidden()
+	return (tooltip == GameTooltip or tooltip == rawget(_G, "ItemRefTooltip")
+			or tooltip == rawget(_G, "OpenMapPlusItemTooltip")) and not tooltip:IsForbidden()
 		and tooltip:IsTooltipType(Enum.TooltipDataType.Item)
 end
 

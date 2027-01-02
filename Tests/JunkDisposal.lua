@@ -1563,6 +1563,9 @@ tests["the game's Sell Price line stays wherever the JustJunk line does not stan
 	Stays("another tooltip", t.Prepare(NewTooltip(e)))
 	e.ItemRefTooltip = t.Prepare(NewTooltip(e))
 	assert(t.Show({ Sells(16) }, false, e.ItemRefTooltip) ~= "Sell Price: 16")
+	-- An item hovered in one of OpenMap_Plus's tooltips has a tooltip of its own.
+	e.OpenMapPlusItemTooltip = t.Prepare(NewTooltip(e))
+	assert(t.Show({ Sells(16) }, false, e.OpenMapPlusItemTooltip) ~= "Sell Price: 16")
 	e.jj.ConfigModule.Set("merchant", "showAuctionValue", false)
 	Stays("switched off")
 	e.jj.ConfigModule.Set("merchant", "showAuctionValue", true)

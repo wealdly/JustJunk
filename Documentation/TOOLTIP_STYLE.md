@@ -47,7 +47,8 @@ soft gray are also OpenMap Plus's. The word carries the meaning too. Chat keeps 
 ## Prices
 
 Setting `merchant.showAuctionValue` ("Auction Value in Tooltips"): on by default on WoW Forever, off
-on Retail. On `GameTooltip` and `ItemRefTooltip` through `TooltipDataProcessor`, so for any item.
+on Retail. On `GameTooltip`, `ItemRefTooltip` and `OpenMapPlusItemTooltip` (an item hovered inside one of
+OpenMap_Plus's tooltips) through `TooltipDataProcessor`, so for any item.
 
 - Both prices cover what the game's Sell Price covers: the whole stack in a bag. The auction price
   is the one `MarketEngine.GetPrice` answers, before costs, times the same count (the game's price
